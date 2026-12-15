@@ -1,0 +1,38 @@
+{# expects: p, teams, settings, bids_by_player — optional return_to players #}
+<li class="player-roster-row status-{{ p.status }}" id="player-{{ p.id }}">
+  <form method="post" action="/admin/player/{{ p.id }}/update" class="player-edit-form">
+    <input type="hidden" name="return_to" value="players" />
+    <input name="name" value="{{ p.name }}" aria-label="Name" />
+    <input name="phone" value="{{ p.phone }}" aria-label="Mobile" />
+    <input type="hidden" name="password" value="{{ p.password_plain_admin }}" />
+    <input type="hidden" name="base_price" value="{{ p.base_price }}" />
+    <span class="status-chip">{{ p.status }}</span>
+    <button class="btn small" type="submit">Save name</button>
+  </form>
+  <form method="post" action="/admin/player/{{ p.id }}/assign-team" class="player-assign-form sell-to-team-form">
+    <input type="hidden" name="return_to" value="players" />
+    <span class="action-label">Sell:</span>
+    <select name="team_id" required>
+      {% for t in teams %}{% if t.is_active %}
+      <option value="{{ t.id }}">{{ t.display_name or t.admin_label }}</option>
+      {% endif %}{% endfor %}
+    </select>
+    <input name="sold_price" type="number" min="0" value="{{ p.base_price }}" size="7" aria-label="Price" />
+    <button class="btn small primary" type="submit">Sell to team</button>
+  </form>
+  {% set pb = bids_by_player.get(p.id, []) %}
+  {% if pb %}
+  <details class="player-bids-mini">
+    <summary>{{ pb|length }} bid(s)</summary>
+    <ul class="bid-mini-list">
+      {% for b in pb[:12] %}
+      <li>{{ b.team_name }} — ₹{{ "{:,}".format(b.amount) }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  <form method="post" action="/admin/player/{{ p.id }}/delete" class="inline-delete-form">
+    <input type="hidden" name="return_to" value="players" />
+    <button class="btn small btn-ghost" type="submit" title="Remove">×</button>
+  </form>
+</li>

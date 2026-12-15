@@ -10,15 +10,16 @@
       <p class="captain-eyebrow">{{ team.admin_label }}</p>
       <h1 class="captain-team-name">{{ team.display_name }}</h1>
     </div>
+    <a class="btn secondary" href="/captain/export">Download squad</a>
   </div>
 </header>
 
 <div class="captain-stats compact-stats">
-  <div class="captain-stat"><span class="lbl">Purse</span><strong id="cap-purse">—</strong></div>
+  <div class="captain-stat"><span class="lbl">Left</span><strong id="cap-purse">—</strong></div>
   <div class="captain-stat"><span class="lbl">Max bid</span><strong id="cap-maxbid">—</strong></div>
   <div class="captain-stat"><span class="lbl">Squad</span><strong id="cap-squad">—</strong></div>
   <div class="captain-stat"><span class="lbl">Spent</span><strong id="cap-spent">—</strong></div>
-  <div class="captain-stat"><span class="lbl">In auction</span><strong id="cap-total-players">—</strong></div>
+  <div class="captain-stat"><span class="lbl">Registered</span><strong id="cap-total-players">—</strong></div>
 </div>
 
 <div id="cap-sale-banner" class="sale-banner hidden"></div>
@@ -27,12 +28,26 @@
   <p class="muted small">Loading auction…</p>
 </section>
 
-<h2 class="section-label">All teams</h2>
-<p class="small muted">Player waiting list is on the <a href="/">home page</a> only.</p>
-<div id="cap-team-board" class="team-board-grid team-board-animated"></div>
+<h2 class="section-label">Team standings (full squads and prices)</h2>
+<div id="cap-team-board" class="team-board-grid team-board-full captain-teams-grid"></div>
 
-<div class="captain-dash-grid">
-  <div class="card dash-tile wide"><h3 class="section-label">Your squad</h3><ul id="cap-squad-list" class="compact-list"></ul></div>
+<div class="captain-dash-grid captain-lists-grid">
+  <div class="card dash-tile">
+    <h3 class="section-label">Your squad</h3>
+    <ul id="cap-squad-list" class="squad-full-list"></ul>
+  </div>
+  <div class="card dash-tile">
+    <h3 class="section-label">Sold players (all teams)</h3>
+    <ul id="cap-sold-list" class="squad-full-list"></ul>
+  </div>
+  <div class="card dash-tile">
+    <h3 class="section-label">Up next</h3>
+    <ul id="cap-upnext-list" class="squad-full-list"></ul>
+  </div>
+  <div class="card dash-tile">
+    <h3 class="section-label">Unsold</h3>
+    <ul id="cap-unsold-list" class="squad-full-list"></ul>
+  </div>
 </div>
 
 <details class="card captain-settings">
@@ -43,5 +58,5 @@
   </form>
 </details>
 
-<script src="/static/captain.js?v=20271223"></script>
+<script src="/static/captain.js?v=20271225"></script>
 {% endblock %}

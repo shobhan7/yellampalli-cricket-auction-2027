@@ -32,7 +32,7 @@ def parse_rows_from_upload(filename: str, content: bytes) -> List[PlayerRow]:
                 header = {_norm_key(cells[j]): j for j in range(len(cells))}
                 continue
             name, phone, group = _extract_row(cells, header)
-            if phone:
+            if phone or name:
                 rows.append((name, phone, group))
         wb.close()
     elif lower.endswith(".csv"):
@@ -47,7 +47,7 @@ def parse_rows_from_upload(filename: str, content: bytes) -> List[PlayerRow]:
                 header = {_norm_key(cells[j]): j for j in range(len(cells))}
                 continue
             name, phone, group = _extract_row(cells, header)
-            if phone:
+            if phone or name:
                 rows.append((name, phone, group))
     else:
         raise ValueError("Upload .xlsx or .csv only")

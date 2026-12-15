@@ -200,6 +200,15 @@ def init_db() -> None:
         _ensure_column(conn, "event_settings", "live_headline", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "event_settings", "live_subtitle", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "event_settings", "auction_ended_message", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "event_settings", "home_welcome_message", "TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS live_presence (
+                viewer_id TEXT PRIMARY KEY,
+                seen_at TEXT NOT NULL
+            )
+            """
+        )
         conn.execute(
             "UPDATE event_settings SET live_headline = 'Yellampalli Premier League Auction' "
             "WHERE id = 1 AND (live_headline IS NULL OR live_headline = '')"
@@ -244,12 +253,14 @@ def team_squad_count(conn: sqlite3.Connection, team_id: int) -> int:
     return int(row["c"])
 
 
-def max_bid_for_team(conn: sqlite3.Connection, team_id: int) -> int:
+def max_bid_for_team(
+    conn: sqlite3.Connection, team_id: int, purse_override: Optional[int] = None
+) -> int:
     settings = get_settings(conn)
     team = conn.execute("SELECT purse_remaining FROM teams WHERE id = ?", (team_id,)).fetchone()
     if not team:
         return 0
-    purse = int(team["purse_remaining"])
+    purse = int(purse_override if purse_override is not None else team["purse_remaining"])
     squad = team_squad_count(conn, team_id)
     squad_min = int(settings["squad_min"])
     base = int(settings["default_base_price"])

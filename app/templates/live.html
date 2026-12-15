@@ -9,40 +9,12 @@
   <h2 class="admin-title">Organiser controls</h2>
   {% set return_to = 'live' %}
   {% include "_auction_run_controls.html" %}
-  <p class="small center"><a href="/admin">Setup & players</a> · <a href="/logout">Logout</a></p>
+  <p class="small center"><a href="/admin">Setup & players</a> · <a href="/">Home + roster</a> · <a href="/logout">Logout</a></p>
 </section>
 {% endif %}
 
-<div id="reactions-layer" class="cheers-layer" aria-hidden="true"></div>
-<div id="auction-ended-banner" class="auction-ended-banner hidden"></div>
+{% include "_crowd_board.html" %}
 
-<div class="card live-main live-crowd-board">
-  <div id="auction-counts" class="auction-counts-bar"></div>
-  <div id="sale-banner" class="sale-banner hidden"></div>
-  <div id="lot-panel" class="lot-board"><p class="muted">Loading…</p></div>
-  <div id="live-bid-history" class="bid-history-panel"></div>
-  <div id="sold-history-panel" class="bid-history-panel hidden"></div>
-
-  <h2 class="live-section-title">Team standings</h2>
-  <p class="small muted center">Registered player names: <a href="/">home page</a> only.</p>
-  <div id="team-board" class="team-board-grid"></div>
-
-  <div id="reactions-bar-wrap" class="reactions-bar-wrap">
-    <p class="small muted center">Tap to cheer (while auction is live)</p>
-    <div id="reactions-bar" class="cheers-bar">
-      <button type="button" data-emoji="fire">🔥</button>
-      <button type="button" data-emoji="clap">👏</button>
-      <button type="button" data-emoji="six">6️⃣</button>
-      <button type="button" data-emoji="wow">😮</button>
-      <button type="button" data-emoji="heart">❤️</button>
-    </div>
-  </div>
-</div>
-
-{% if not is_admin %}
-<p class="small center guest-live-hint"><a href="/">Home</a> · <a href="/admin/login">Organiser</a> · <a href="/captain/login">Captains</a> · <a href="/player/login">Players</a></p>
-{% endif %}
-
-<script src="/static/live.js?v=20271224"></script>
-{% if is_admin %}<script src="/static/admin.js?v=20271223"></script>{% endif %}
+<script src="/static/live.js?v=20271230"></script>
+{% if is_admin %}<script src="/static/admin.js?v=20271226"></script>{% endif %}
 {% endblock %}

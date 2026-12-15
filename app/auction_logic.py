@@ -3,6 +3,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, Tuple
 
 from app.db import get_conn, get_settings, lot_seconds, max_bid_for_team, team_squad_count
+from app.purse import effective_purse_for_bid, sync_team_purse
 
 
 def _utcnow() -> datetime:
@@ -27,15 +28,18 @@ def validate_bid(team_id: int, amount: int, player_id: int) -> Tuple[bool, str]:
         base = int(player["base_price"])
         current = int(state["current_bid"])
         high_team = state["high_team_id"]
-        minimum = base if current == 0 and high_team is None else current + min_step
+        opening = current == 0 and high_team is None
+        minimum = base if opening else current + min_step
         if amount < minimum:
             return False, f"Bid must be at least ₹{minimum:,}"
-        if amount % min_step != 0 and amount % 1000 != 0:
-            return False, "Bid must be in ₹1,000 multiples"
-        team = conn.execute("SELECT purse_remaining FROM teams WHERE id = ?", (team_id,)).fetchone()
-        if amount > int(team["purse_remaining"]):
+        if opening and amount == base:
+            pass
+        elif amount % min_step != 0:
+            return False, f"Bid must be in ₹{min_step:,} steps"
+        eff = effective_purse_for_bid(conn, team_id, state)
+        if amount > eff:
             return False, "Insufficient purse"
-        cap = max_bid_for_team(conn, team_id)
+        cap = max_bid_for_team(conn, team_id, purse_override=eff)
         if amount > cap:
             return False, f"Max allowed bid (squad reserve): ₹{cap:,}"
         return True, "OK"
@@ -73,6 +77,8 @@ def put_player_live(player_id: int) -> Tuple[bool, str]:
         player = conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
         if not player:
             return False, "Player not found"
+        if player["is_icon_player"] or player["status"] == "icon":
+            return False, "Icon players are not auctioned"
         if player["status"] not in ("pool", "unsold"):
             return False, "Player not in pool"
         conn.execute(
@@ -128,10 +134,7 @@ def _sell_current(conn) -> str:
             """,
             (high_team, amount, pid),
         )
-        conn.execute(
-            "UPDATE teams SET purse_remaining = purse_remaining - ? WHERE id = ?",
-            (amount, high_team),
-        )
+        sync_team_purse(conn, int(high_team))
         sale = json.dumps(
             {
                 "player_name": player["name"],
@@ -210,7 +213,7 @@ def call_next_in_pool() -> Tuple[bool, str]:
             _sell_current(conn)
         row = conn.execute(
             """
-            SELECT id FROM players WHERE status = 'pool'
+            SELECT id FROM players WHERE status = 'pool' AND is_icon_player = 0
             ORDER BY batch_order, id LIMIT 1
             """
         ).fetchone()
@@ -260,7 +263,7 @@ def end_auction() -> None:
         conn.execute(
             """
             UPDATE auction_state SET current_player_id = NULL, current_bid = 0,
-                high_team_id = NULL, lot_ends_at = NULL, paused = 1,
+                high_team_id = NULL, lot_ends_at = NULL, paused = 0,
                 paused_remaining_ms = NULL
             WHERE id = 1
             """

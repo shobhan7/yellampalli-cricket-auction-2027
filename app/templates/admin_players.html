@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Player desk — admin{% endblock %}
+{% block body_class %}admin-page admin-players-page{% endblock %}
+{% block content %}
+<header class="admin-hero-strip admin-players-hero">
+  <div>
+    <h1 class="admin-hero-title">Player desk</h1>
+    <p class="muted small">Pool, unsold, sold — and <strong>auction again</strong> when you need to undo a sale.</p>
+  </div>
+  <div class="admin-hero-actions">
+    <a class="btn primary" href="/admin">← Back to live desk</a>
+    <a class="btn secondary" href="/live" target="_blank">Live screen</a>
+  </div>
+</header>
+{% if import_msg %}<p class="flash-banner">{{ import_msg }}</p>{% endif %}
+{% if flash_msg %}<p class="flash-banner">{{ flash_msg }}</p>{% endif %}
+
+<nav class="players-desk-tabs" aria-label="Sections">
+  <a href="#auction-pool">Pool <span class="tab-n">{{ pool_players|length }}</span></a>
+  <a href="#auction-unsold">Unsold <span class="tab-n">{{ unsold_players|length }}</span></a>
+  <a href="#sold-players">Sold <span class="tab-n">{{ sold_players|length }}</span></a>
+</nav>
+
+<details class="card players-desk-tools">
+  <summary class="admin-sub-title">Add or import <span class="muted small">(rare)</span></summary>
+  <form method="post" action="/admin/player/add" class="add-player-form form-row">
+    <input type="hidden" name="return_to" value="players" />
+    <label>Name<input name="name" required /></label>
+    <label>Mobile<input name="mobile" inputmode="numeric" placeholder="optional" /></label>
+    <input type="hidden" name="base_price" value="{{ settings.default_base_price }}" />
+    <button type="submit" class="btn">Add</button>
+  </form>
+  <form method="post" action="/admin/players/import" enctype="multipart/form-data" class="form-row import-row">
+    <input type="hidden" name="return_to" value="players" />
+    <input type="file" name="file" accept=".xlsx,.csv" />
+    <button class="btn" type="submit">Import CSV</button>
+  </form>
+</details>
+
+{% if live_players %}
+<div class="card players-desk-live">
+  <strong>On block:</strong>
+  {% for p in live_players %}{{ p.name }}{% if not loop.last %}, {% endif %}{% endfor %}
+  <span class="muted small">— finish on main admin / live</span>
+</div>
+{% endif %}
+
+<section id="auction-pool" class="card players-desk-section section-pool">
+  <h2 class="admin-sub-title"><span class="block-pill pill-pool">POOL</span> Waiting ({{ pool_players|length }})</h2>
+  <ul class="players-desk-list">
+    {% for p in pool_players %}
+    {% include "_admin_auction_player_li.html" %}
+    {% else %}
+    <li class="muted">None</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section id="auction-unsold" class="card players-desk-section section-unsold">
+  <h2 class="admin-sub-title"><span class="block-pill pill-unsold">UNSOLD</span> Re-auction ({{ unsold_players|length }})</h2>
+  <ul class="players-desk-list">
+    {% for p in unsold_players %}
+    {% include "_admin_auction_player_li.html" %}
+    {% else %}
+    <li class="muted">None</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section id="sold-players" class="card players-desk-section section-sold">
+  <h2 class="admin-sub-title"><span class="block-pill pill-sold">SOLD</span> Teams ({{ sold_players|length }})</h2>
+  <p class="small muted">Change team/price, or <strong>Auction again</strong> → player goes to unsold and purse is refunded.</p>
+  <div class="admin-sold-table-wrap">
+    <table class="admin-sold-table">
+      <thead>
+        <tr><th>Player</th><th>Team</th><th>₹</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for p in sold_players %}
+        <tr id="sold-{{ p.id }}">
+          <td><strong>{{ p.name }}</strong></td>
+          <td>{{ p.team_display_name or '—' }}</td>
+          <td class="sold-price-cell">₹{{ "{:,}".format(p.sold_price or 0) }}</td>
+          <td class="sold-actions-cell">
+            <form method="post" action="/admin/player/{{ p.id }}/correct-sale" class="sold-edit-form">
+              <input type="hidden" name="return_to" value="players" />
+              <select name="team_id" required aria-label="Team">
+                {% for t in teams %}{% if t.is_active %}
+                <option value="{{ t.id }}" {% if p.team_id == t.id %}selected{% endif %}>{{ t.display_name or t.admin_label }}</option>
+                {% endif %}{% endfor %}
+              </select>
+              <input name="sold_price" type="number" min="0" step="1000" value="{{ p.sold_price or 0 }}" aria-label="Price" />
+              <button class="btn small primary" type="submit">Save</button>
+            </form>
+            <form method="post" action="/admin/player/{{ p.id }}/return-to-auction" class="sold-reauction-form" onsubmit="return confirm('Send {{ p.name }} back to UNSOLD?');">
+              <input type="hidden" name="return_to" value="players" />
+              <input type="hidden" name="target" value="unsold" />
+              <button class="btn auction-again-btn prominent" type="submit">↩ Auction again</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">No sold players yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+(function () {
+  document.querySelectorAll(".admin-players-page form").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      try { sessionStorage.setItem("adminScrollY", String(window.scrollY)); } catch (e) {}
+    });
+  });
+  window.addEventListener("load", function () {
+    var hash = window.location.hash;
+    if (hash) {
+      var el = document.querySelector(hash);
+      if (el) { el.scrollIntoView({ block: "start" }); return; }
+    }
+    try {
+      var y = sessionStorage.getItem("adminScrollY");
+      if (y != null) { window.scrollTo(0, parseInt(y, 10) || 0); sessionStorage.removeItem("adminScrollY"); }
+    } catch (e) {}
+  });
+})();
+</script>
+{% endblock %}

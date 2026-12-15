@@ -10,7 +10,7 @@
 4. Commit and push:
    ```bash
    git add .
-   git commit -m "YPL auction updates — admin, live, player hub"
+   git commit -m "YPL auction — live desk + separate player desk"
    git push -u origin main
    ```
 5. Render will auto-deploy if connected to `main`.

@@ -6,20 +6,36 @@ from typing import Dict, List, Optional
 from app.auction_logic import finalize_lot_if_expired
 from app.auction_timer import timer_seconds
 from app.db import get_conn, get_settings, max_bid_for_team, row_to_dict
+from app.purse import effective_purse_for_bid
 
 BID_STEPS = [(1000, "+1K"), (2000, "+2K"), (5000, "+5K"), (10000, "+10K"), (20000, "+20K")]
 
 
-def _bid_buttons(anchor: int, max_bid: int) -> List[dict]:
-    buttons = []
+def _bid_buttons(
+    anchor: int, max_bid: int, *, base: int = 0, open_lot: bool = False
+) -> List[dict]:
+    """open_lot: no leader yet — allow opening bid at base price (no +1K minimum)."""
+    buttons: List[dict] = []
+    if open_lot and base > 0 and base <= max_bid:
+        buttons.append(
+            {
+                "value": base,
+                "label": "Base",
+                "amount_label": f"₹{base:,} (base price)",
+            }
+        )
     for step, label in BID_STEPS:
         val = anchor + step
-        if val <= max_bid:
+        if val <= max_bid and val not in [b["value"] for b in buttons]:
             buttons.append({"value": val, "label": label, "amount_label": f"₹{val:,}"})
     if not buttons and max_bid >= anchor + 1000:
         val = min(anchor + 1000, max_bid)
         buttons.append({"value": val, "label": "+1K", "amount_label": f"₹{val:,}"})
-    return buttons[:5]
+    elif not buttons and open_lot and base > 0 and base <= max_bid:
+        buttons.append(
+            {"value": base, "label": "Base", "amount_label": f"₹{base:,}"}
+        )
+    return buttons[:6]
 
 
 def _parse_last_sale(state: Optional[dict]) -> Optional[dict]:
@@ -92,7 +108,7 @@ def _name_lists(conn) -> dict:
         for r in conn.execute(
             """
             SELECT id, name, status FROM players
-            WHERE status = 'pool' ORDER BY batch_order, id LIMIT 80
+            WHERE status = 'pool' AND is_icon_player = 0 ORDER BY batch_order, id LIMIT 80
             """
         ).fetchall()
     ]
@@ -101,7 +117,7 @@ def _name_lists(conn) -> dict:
         for r in conn.execute(
             """
             SELECT id, name FROM players
-            WHERE status = 'unsold' ORDER BY id DESC LIMIT 80
+            WHERE status = 'unsold' AND is_icon_player = 0 ORDER BY id DESC LIMIT 80
             """
         ).fetchall()
     ]
@@ -154,6 +170,7 @@ def _team_board(conn, settings: dict) -> List[dict]:
             {
                 "team_id": tid,
                 "display_name": t["display_name"],
+                "captain_name": (t["captain_name"] or "").strip(),
                 "sold_count": sold_n,
                 "squad_count": squad,
                 "squad_max": squad_max,
@@ -192,11 +209,17 @@ def build_captain_snapshot(team_id: int) -> dict:
         squad_count = len(players)
         spent = int(team_d["purse_total"]) - int(team_d["purse_remaining"])
         current_player, recent_bids, high_team_name = _auction_block(conn, state)
-        max_bid = max_bid_for_team(conn, team_id)
+        eff_purse = effective_purse_for_bid(conn, team_id, state)
+        max_bid = max_bid_for_team(conn, team_id, purse_override=eff_purse)
         cp = current_player
         bid_now = int(state.get("current_bid") or 0) if state else 0
         base = int(cp["base_price"] or 0) if cp else 0
         anchor = bid_now if (state and state.get("high_team_id")) else base
+        open_lot = bool(
+            cp
+            and bid_now == 0
+            and not (state and state.get("high_team_id"))
+        )
 
         teams_summary = [
             {
@@ -236,11 +259,37 @@ def build_captain_snapshot(team_id: int) -> dict:
             "you_are_high": bool(
                 state and state.get("high_team_id") == team_id and current_player
             ),
-            "bid_buttons": _bid_buttons(anchor, max_bid),
+            "bid_buttons": _bid_buttons(anchor, max_bid, base=base, open_lot=open_lot),
             "counts": _player_counts(conn),
             "last_sale": _parse_last_sale(state),
             "teams_summary": teams_summary,
             "team_board": _team_board(conn, settings),
+            "lists": _name_lists(conn),
+        }
+
+
+def build_live_compact() -> dict:
+    with get_conn() as conn:
+        finalize_lot_if_expired(conn)
+        settings = row_to_dict(get_settings(conn))
+        state = row_to_dict(conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone())
+        if state:
+            state["current_bid"] = int(state.get("current_bid") or 0)
+            state["paused"] = int(state.get("paused") or 0)
+        current_player, _, high_team_name = _auction_block(conn, state)
+        cp = current_player
+        bid = int(state.get("current_bid") or 0) if state and cp else 0
+        if cp and not bid:
+            bid = int(cp.get("base_price") or 0)
+        ended = settings.get("auction_status") == "ended"
+        return {
+            "auction_status": settings.get("auction_status"),
+            "player_name": cp.get("name") if cp and not ended else None,
+            "current_bid": bid if not ended else 0,
+            "high_team_name": high_team_name if not ended else None,
+            "timer_seconds": 0 if ended else timer_seconds(state),
+            "paused": False if ended else bool(state and state.get("paused")),
+            "event_year": int(settings.get("event_year") or 2027),
         }
 
 
@@ -307,24 +356,16 @@ def build_live_snapshot(include_admin: bool = False) -> dict:
             ).fetchall()
         }
 
-        if include_admin:
-            ann_sql = """
+        announcements = [
+            row_to_dict(r)
+            for r in conn.execute(
+                """
                 SELECT * FROM announcements
                 WHERE pinned = 1 OR show_on_live = 1
-                ORDER BY pinned DESC, id DESC LIMIT 5
+                ORDER BY pinned DESC, id DESC LIMIT 12
                 """
-        else:
-            ann_sql = None
-        announcements = (
-            [
-                row_to_dict(r)
-                for r in conn.execute(
-                    ann_sql,
-                ).fetchall()
-            ]
-            if ann_sql
-            else []
-        )
+            ).fetchall()
+        ]
 
         recent_reactions = [
             row_to_dict(r)

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -17,6 +17,8 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from app import auction_logic
 from app.config import ADMIN_PIN, DATA_DIR, SECRET_KEY, UPLOAD_DIR
 from app.excel_import import import_players, parse_rows_from_upload
+from app.audience import touch as audience_touch, watching_count
+from app.exports import bids_xlsx, players_png, players_xlsx, team_squad_csv, team_squad_xlsx
 from app.db import (
     get_conn,
     get_settings,
@@ -27,7 +29,8 @@ from app.db import (
     sync_num_teams,
     verify_password,
 )
-from app.live_snapshot import build_captain_snapshot, build_live_snapshot
+from app.live_snapshot import build_captain_snapshot, build_live_compact, build_live_snapshot
+from app.purse import spent_on_sold_players, sync_all_active_purses, sync_team_purse
 
 BASE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE / "templates"))
@@ -126,6 +129,17 @@ templates.env.globals["branding"] = _branding
 def startup() -> None:
     init_db()
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    from app.bootstrap import ensure_default_roster
+
+    ensure_default_roster()
+    with get_conn() as conn:
+        sync_all_active_purses(conn)
+        conn.execute(
+            """
+            UPDATE auction_state SET paused = 0 WHERE id = 1
+            AND EXISTS (SELECT 1 FROM event_settings WHERE id = 1 AND auction_status = 'ended')
+            """
+        )
 
 
 def _scheduled_for_input(iso: Optional[str]) -> str:
@@ -148,14 +162,80 @@ def _live_redirect(msg: Optional[str] = None) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
 
 
+def _admin_back(
+    msg: Optional[str] = None,
+    anchor: str = "",
+    *,
+    return_to: str = "",
+    import_msg: Optional[str] = None,
+) -> RedirectResponse:
+    base = "/admin/players" if return_to.strip().lower() == "players" else "/admin"
+    url = base
+    q: list[str] = []
+    if msg:
+        q.append("msg=" + quote_plus(msg[:120]))
+    if import_msg:
+        q.append("import_msg=" + quote_plus(import_msg[:200]))
+    if q:
+        url += "?" + "&".join(q)
+    if anchor:
+        url += f"#{anchor}"
+    return RedirectResponse(url, status_code=303)
+
+
+def _admin_players_context(conn, settings: Optional[dict] = None) -> dict:
+    settings = settings or dict(get_settings(conn))
+    teams = [dict(r) for r in conn.execute("SELECT * FROM teams ORDER BY id").fetchall()]
+    players = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM players WHERE is_icon_player = 0 ORDER BY batch_order, name"
+        ).fetchall()
+    ]
+    sold_players = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT p.*, t.display_name AS team_display_name
+            FROM players p
+            LEFT JOIN teams t ON t.id = p.team_id
+            WHERE p.is_icon_player = 0 AND p.status = 'sold'
+            ORDER BY t.id, p.name COLLATE NOCASE
+            """
+        ).fetchall()
+    ]
+    bids_by_player: dict = {}
+    for row in conn.execute(
+        """
+        SELECT b.player_id, t.display_name AS team_name, b.amount, b.created_at
+        FROM bids b
+        JOIN teams t ON t.id = b.team_id
+        ORDER BY b.id DESC
+        """
+    ):
+        d = dict(row)
+        bids_by_player.setdefault(d["player_id"], []).append(d)
+    return {
+        "settings": settings,
+        "teams": teams,
+        "sold_players": sold_players,
+        "pool_players": [p for p in players if p["status"] == "pool"],
+        "unsold_players": [p for p in players if p["status"] == "unsold"],
+        "live_players": [p for p in players if p["status"] == "live"],
+        "bids_by_player": bids_by_player,
+        "player_counts": {
+            "pool": sum(1 for p in players if p["status"] == "pool"),
+            "unsold": sum(1 for p in players if p["status"] == "unsold"),
+            "sold": len(sold_players),
+        },
+    }
+
+
 def _after_auction_action(request: Request, msg: Optional[str] = None) -> RedirectResponse:
     referer = request.headers.get("referer") or ""
     if "/live" in referer:
         return _live_redirect(msg)
-    url = "/admin"
-    if msg:
-        url += "?msg=" + quote_plus(msg[:120])
-    return RedirectResponse(url, status_code=303)
+    return _admin_back(msg)
 
 
 def _admin_pool_data(conn, settings: dict) -> dict:
@@ -163,7 +243,7 @@ def _admin_pool_data(conn, settings: dict) -> dict:
     pool = [
         dict(r)
         for r in conn.execute(
-            "SELECT * FROM players WHERE status = 'pool' ORDER BY batch_order, id"
+            "SELECT * FROM players WHERE status = 'pool' AND is_icon_player = 0 ORDER BY batch_order, id"
         ).fetchall()
     ]
     pool_all = [
@@ -171,7 +251,7 @@ def _admin_pool_data(conn, settings: dict) -> dict:
         for r in conn.execute(
             """
             SELECT id, name, phone, status FROM players
-            WHERE status IN ('pool', 'unsold')
+            WHERE status IN ('pool', 'unsold') AND is_icon_player = 0
             ORDER BY CASE status WHEN 'pool' THEN 0 ELSE 1 END, batch_order, id
             """
         ).fetchall()
@@ -179,7 +259,7 @@ def _admin_pool_data(conn, settings: dict) -> dict:
     unsold_list = [
         dict(r)
         for r in conn.execute(
-            "SELECT id, name FROM players WHERE status = 'unsold' ORDER BY id DESC LIMIT 50"
+            "SELECT id, name FROM players WHERE status = 'unsold' AND is_icon_player = 0 ORDER BY id DESC LIMIT 50"
         ).fetchall()
     ]
     return {
@@ -230,16 +310,6 @@ def _redirect_if_logged_in(request: Request) -> Optional[RedirectResponse]:
 def home(request: Request):
     with get_conn() as conn:
         settings = dict(get_settings(conn))
-        posts = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT * FROM announcements
-                WHERE pinned = 1 OR show_on_live = 1
-                ORDER BY pinned DESC, id DESC LIMIT 8
-                """
-            ).fetchall()
-        ]
         roster = [
             dict(r)
             for r in conn.execute(
@@ -259,7 +329,6 @@ def home(request: Request):
         {
             "request": request,
             "settings": settings,
-            "posts": posts,
             "roster": roster,
             "roster_stats": {
                 "total": total,
@@ -289,10 +358,28 @@ def live_page(request: Request, msg: Optional[str] = None):
     return templates.TemplateResponse("live.html", ctx)
 
 
+def _viewer_id(request: Request) -> str:
+    vid = request.session.get("viewer_id")
+    if not vid:
+        vid = secrets.token_hex(8)
+        request.session["viewer_id"] = vid
+    return str(vid)
+
+
 @app.get("/api/live")
 def api_live(request: Request):
+    audience_touch(_viewer_id(request))
     snap = build_live_snapshot(include_admin=_admin_ok(request))
+    snap["watching_count"] = watching_count()
     return JSONResponse(snap)
+
+
+@app.get("/api/live/compact")
+def api_live_compact(request: Request):
+    audience_touch(_viewer_id(request))
+    data = build_live_compact()
+    data["watching_count"] = watching_count()
+    return JSONResponse(data)
 
 
 @app.post("/api/react")
@@ -508,29 +595,28 @@ def captain_team_update(request: Request, display_name: str = Form(...)):
 def captain_export(request: Request):
     tid = _captain_team(request)
     if not tid:
-        return RedirectResponse("/captain/login")
-    output = io.StringIO()
-    w = csv.writer(output)
+        return RedirectResponse("/captain/login", status_code=303)
     with get_conn() as conn:
-        team = dict(conn.execute("SELECT * FROM teams WHERE id = ?", (tid,)).fetchone())
-        w.writerow(["Team", team["display_name"]])
-        w.writerow(["Purse total", team["purse_total"]])
-        w.writerow(["Remaining", team["purse_remaining"]])
-        w.writerow([])
-        w.writerow(["Player", "Status", "Price"])
-        for r in conn.execute(
-            """
-            SELECT name, status, COALESCE(sold_price, 0) AS price
-            FROM players WHERE team_id = ? AND status IN ('icon', 'sold')
-            """,
-            (tid,),
-        ):
-            w.writerow([r["name"], r["status"], r["price"]])
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=my_team.csv"},
-    )
+        team = conn.execute("SELECT display_name FROM teams WHERE id = ?", (tid,)).fetchone()
+        slug = (team["display_name"] or "team").replace(" ", "_")[:40]
+        try:
+            data = team_squad_xlsx(conn, int(tid))
+            return StreamingResponse(
+                iter([data]),
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{slug}_squad.xlsx"',
+                },
+            )
+        except Exception:
+            csv_body = team_squad_csv(conn, int(tid))
+            return Response(
+                content="\ufeff" + csv_body,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{slug}_squad.csv"',
+                },
+            )
 
 
 # --- Admin ---
@@ -646,6 +732,25 @@ def admin_dashboard(request: Request, import_msg: Optional[str] = None, msg: Opt
                 """
             ).fetchall()
         ]
+        bid_log = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT p.name AS player_name, t.display_name AS team_name,
+                    b.amount, b.created_at
+                FROM bids b
+                JOIN players p ON p.id = b.player_id
+                JOIN teams t ON t.id = b.team_id
+                ORDER BY b.id DESC
+                LIMIT 400
+                """
+            ).fetchall()
+        ]
+        player_counts = {
+            "pool": sum(1 for p in players if p["status"] == "pool"),
+            "unsold": sum(1 for p in players if p["status"] == "unsold"),
+            "sold": sum(1 for p in players if p["status"] == "sold"),
+        }
     try:
         return templates.TemplateResponse(
             "admin.html",
@@ -667,9 +772,11 @@ def admin_dashboard(request: Request, import_msg: Optional[str] = None, msg: Opt
                 "snap": snap,
                 "import_msg": import_msg,
                 "flash_msg": msg.replace("+", " ") if msg else None,
+                "bid_log": bid_log,
                 "next_in_pool": next_in_pool,
                 "sold_list": sold_list,
                 "pool_all": pool_all,
+                "player_counts": player_counts,
             },
         )
     except Exception as exc:
@@ -678,6 +785,27 @@ def admin_dashboard(request: Request, import_msg: Optional[str] = None, msg: Opt
             {"request": request, "message": str(exc)[:200]},
             status_code=500,
         )
+
+
+@app.get("/admin/players", response_class=HTMLResponse)
+def admin_players_page(
+    request: Request,
+    import_msg: Optional[str] = None,
+    msg: Optional[str] = None,
+):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    with get_conn() as conn:
+        ctx = _admin_players_context(conn)
+    return templates.TemplateResponse(
+        "admin_players.html",
+        {
+            "request": request,
+            "import_msg": import_msg,
+            "flash_msg": msg.replace("+", " ") if msg else None,
+            **ctx,
+        },
+    )
 
 
 @app.post("/admin/settings/reactions")
@@ -721,6 +849,7 @@ def admin_settings(
     num_teams: int = Form(4),
     live_headline: str = Form(""),
     live_subtitle: str = Form(""),
+    home_welcome_message: str = Form(""),
     auction_ended_message: str = Form(""),
     return_to: str = Form(""),
 ):
@@ -737,7 +866,7 @@ def admin_settings(
                 min_bid_step = ?, squad_min = ?, squad_max = ?, squad_target = ?,
                 auction_scheduled_at = ?, active_batch_id = ?,
                 event_year = ?, live_headline = ?, live_subtitle = ?,
-                auction_ended_message = ?,
+                home_welcome_message = ?, auction_ended_message = ?,
                 updated_at = datetime('now') WHERE id = 1
             """,
             (
@@ -752,16 +881,17 @@ def admin_settings(
                 max(2024, min(2100, int(event_year))),
                 live_headline.strip()[:200],
                 live_subtitle.strip()[:300],
+                home_welcome_message.strip()[:4000],
                 auction_ended_message.strip()[:4000],
             ),
         )
         sync_num_teams(conn, num_teams)
-        for t in conn.execute("SELECT id, purse_remaining, purse_total FROM teams WHERE is_active = 1").fetchall():
-            spent = t["purse_total"] - t["purse_remaining"]
+        for t in conn.execute("SELECT id FROM teams WHERE is_active = 1").fetchall():
             conn.execute(
-                "UPDATE teams SET purse_total = ?, purse_remaining = ? WHERE id = ?",
-                (purse_per_team, purse_per_team - spent, t["id"]),
+                "UPDATE teams SET purse_total = ? WHERE id = ?",
+                (purse_per_team, t["id"]),
             )
+        sync_all_active_purses(conn)
     dest = LIVE_HALL if return_to.strip() == "live" else "/admin"
     return RedirectResponse(dest, status_code=303)
 
@@ -797,8 +927,9 @@ def admin_player_add(
             """,
             (display, phone, hash_password(plain), plain, base_price, b_id),
         )
-    dest = LIVE_HALL if return_to.strip() == "live" else "/admin"
-    return RedirectResponse(dest + "?msg=Player+added", status_code=303)
+    if return_to.strip() == "live":
+        return _live_redirect("Player added")
+    return _admin_back("Player added", return_to=return_to)
 
 
 @app.post("/admin/players/import")
@@ -806,6 +937,7 @@ async def admin_players_import(
     request: Request,
     file: UploadFile = File(...),
     batch_id: str = Form(""),
+    return_to: str = Form(""),
 ):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
@@ -813,14 +945,14 @@ async def admin_players_import(
     try:
         rows = parse_rows_from_upload(file.filename or "upload.xlsx", content)
     except ValueError as e:
-        return RedirectResponse(f"/admin?import_msg={str(e)[:80]}", status_code=303)
+        return _admin_back(import_msg=str(e)[:80], return_to=return_to)
     b_id = int(batch_id) if batch_id.strip().isdigit() else None
     with get_conn() as conn:
         added, skipped, errs = import_players(conn, rows, b_id)
     msg = f"Imported {added}, skipped duplicates {skipped}"
     if errs:
         msg += f" ({len(errs)} warnings)"
-    return RedirectResponse(f"/admin?import_msg={msg}", status_code=303)
+    return _admin_back(import_msg=msg, return_to=return_to)
 
 
 @app.get("/admin/players/template.csv")
@@ -846,6 +978,7 @@ def admin_player_update(
     batch_id: Optional[str] = Form(None),
     is_icon: Optional[str] = Form(None),
     icon_team_id: Optional[int] = Form(None),
+    return_to: str = Form(""),
 ):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
@@ -883,11 +1016,11 @@ def admin_player_update(
                     "UPDATE players SET is_icon_player = 0, status = 'pool', team_id = NULL WHERE id = ?",
                     (pid,),
                 )
-    return RedirectResponse("/admin", status_code=303)
+    return _admin_back(return_to=return_to)
 
 
 @app.post("/admin/player/{pid}/delete")
-def admin_player_delete(request: Request, pid: int):
+def admin_player_delete(request: Request, pid: int, return_to: str = Form("")):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
     with get_conn() as conn:
@@ -896,9 +1029,15 @@ def admin_player_delete(request: Request, pid: int):
         ).fetchone()
         if live and live["current_player_id"] == pid:
             return RedirectResponse("/admin?msg=Cannot+delete+player+on+block", status_code=303)
+        prow = conn.execute(
+            "SELECT team_id FROM players WHERE id = ?", (pid,)
+        ).fetchone()
+        tid = int(prow["team_id"] or 0) if prow and prow["team_id"] else 0
         conn.execute("DELETE FROM bids WHERE player_id = ?", (pid,))
         conn.execute("DELETE FROM players WHERE id = ?", (pid,))
-    return RedirectResponse("/admin?msg=Player+removed", status_code=303)
+        if tid:
+            sync_team_purse(conn, tid)
+    return _admin_back("Player removed", return_to=return_to)
 
 
 @app.post("/admin/players/clear")
@@ -917,6 +1056,7 @@ def admin_players_clear(request: Request, confirm_text: str = Form(...)):
             WHERE id = 1
             """
         )
+        sync_all_active_purses(conn)
     return RedirectResponse("/admin?msg=All+players+removed", status_code=303)
 
 
@@ -926,7 +1066,7 @@ def admin_team_pin(request: Request, tid: int, captain_pin: str = Form(...)):
         return RedirectResponse("/admin/login", status_code=303)
     with get_conn() as conn:
         conn.execute("UPDATE teams SET captain_pin = ? WHERE id = ?", (captain_pin.strip(), tid))
-    return RedirectResponse("/admin", status_code=303)
+    return _admin_back(anchor=f"team-{tid}")
 
 
 @app.post("/admin/team/{tid}/display-name")
@@ -935,10 +1075,10 @@ def admin_team_display_name(request: Request, tid: int, display_name: str = Form
         return RedirectResponse("/admin/login", status_code=303)
     name = display_name.strip()[:80]
     if not name:
-        return RedirectResponse("/admin?msg=Team+name+required", status_code=303)
+        return _admin_back("Team name required")
     with get_conn() as conn:
         conn.execute("UPDATE teams SET display_name = ? WHERE id = ?", (name, tid))
-    return RedirectResponse("/admin", status_code=303)
+    return _admin_back(anchor=f"team-{tid}")
 
 
 @app.post("/admin/team/{tid}/captain-name")
@@ -947,7 +1087,7 @@ def admin_team_captain_name(request: Request, tid: int, captain_name: str = Form
         return RedirectResponse("/admin/login", status_code=303)
     with get_conn() as conn:
         conn.execute("UPDATE teams SET captain_name = ? WHERE id = ?", (captain_name.strip()[:80], tid))
-    return RedirectResponse("/admin", status_code=303)
+    return _admin_back(anchor=f"team-{tid}")
 
 
 @app.post("/admin/team/{tid}/icon")
@@ -976,7 +1116,7 @@ def admin_team_icon(request: Request, tid: int, player_id: str = Form("")):
             """,
             (tid, pid),
         )
-    return RedirectResponse("/admin?msg=Icon+player+set", status_code=303)
+    return _admin_back("Icon player set", anchor=f"team-{tid}")
 
 
 @app.post("/admin/player/{pid}/assign-team")
@@ -985,6 +1125,7 @@ def admin_player_assign_team(
     pid: int,
     team_id: int = Form(...),
     sold_price: int = Form(...),
+    return_to: str = Form(""),
 ):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
@@ -992,17 +1133,18 @@ def admin_player_assign_team(
     with get_conn() as conn:
         live = conn.execute("SELECT current_player_id FROM auction_state WHERE id = 1").fetchone()
         if live and live["current_player_id"] == pid:
-            return RedirectResponse("/admin?msg=Player+is+on+block", status_code=303)
+            return _admin_back("Player is on block", return_to=return_to)
         p = conn.execute("SELECT * FROM players WHERE id = ?", (pid,)).fetchone()
         if not p or p["is_icon_player"]:
-            return RedirectResponse("/admin?msg=Cannot+assign", status_code=303)
+            return _admin_back("Cannot assign", return_to=return_to)
         if p["status"] not in ("pool", "unsold"):
-            return RedirectResponse("/admin?msg=Only+pool+or+unsold", status_code=303)
+            return _admin_back("Only pool or unsold", return_to=return_to)
         team = conn.execute("SELECT * FROM teams WHERE id = ? AND is_active = 1", (team_id,)).fetchone()
         if not team:
-            return RedirectResponse("/admin?msg=Team+not+found", status_code=303)
-        if price > int(team["purse_remaining"]):
-            return RedirectResponse("/admin?msg=Team+cannot+afford+price", status_code=303)
+            return _admin_back("Team not found", return_to=return_to)
+        spent = spent_on_sold_players(conn, int(team_id))
+        if spent + price > int(team["purse_total"]):
+            return _admin_back("Team cannot afford price", return_to=return_to)
         conn.execute(
             """
             UPDATE players SET status = 'sold', team_id = ?, sold_price = ?
@@ -1010,11 +1152,8 @@ def admin_player_assign_team(
             """,
             (team_id, price, pid),
         )
-        conn.execute(
-            "UPDATE teams SET purse_remaining = purse_remaining - ? WHERE id = ?",
-            (price, team_id),
-        )
-    return RedirectResponse("/admin?msg=Player+assigned+to+team", status_code=303)
+        sync_team_purse(conn, int(team_id))
+    return _admin_back("Player assigned to team", anchor="sold-players", return_to=return_to)
 
 
 @app.post("/admin/player/{pid}/correct-sale")
@@ -1023,6 +1162,8 @@ def admin_player_correct_sale(
     pid: int,
     team_id: int = Form(...),
     sold_price: int = Form(...),
+    return_team: str = Form(""),
+    return_to: str = Form(""),
 ):
     """Fix team or price for an already-sold player. Stays sold — never back to unsold."""
     if not _admin_ok(request):
@@ -1043,42 +1184,92 @@ def admin_player_correct_sale(
         ).fetchone()
         if not new_team:
             return RedirectResponse("/admin?msg=Team+not+found", status_code=303)
-        if old_tid == new_tid:
-            delta = new_price - old_price
-            if delta > 0:
-                if delta > int(new_team["purse_remaining"]):
-                    return RedirectResponse("/admin?msg=Team+cannot+afford+new+price", status_code=303)
-                conn.execute(
-                    "UPDATE teams SET purse_remaining = purse_remaining - ? WHERE id = ?",
-                    (delta, new_tid),
-                )
-            elif delta < 0:
-                conn.execute(
-                    "UPDATE teams SET purse_remaining = purse_remaining + ? WHERE id = ?",
-                    (-delta, new_tid),
-                )
-        else:
-            if old_tid:
-                conn.execute(
-                    "UPDATE teams SET purse_remaining = purse_remaining + ? WHERE id = ?",
-                    (old_price, old_tid),
-                )
-            if new_price > int(new_team["purse_remaining"]):
-                if old_tid:
-                    conn.execute(
-                        "UPDATE teams SET purse_remaining = purse_remaining - ? WHERE id = ?",
-                        (old_price, old_tid),
-                    )
-                return RedirectResponse("/admin?msg=New+team+cannot+afford+price", status_code=303)
-            conn.execute(
-                "UPDATE teams SET purse_remaining = purse_remaining - ? WHERE id = ?",
-                (new_price, new_tid),
-            )
+
+        def _spent_excluding(team_id: int) -> int:
+            s = spent_on_sold_players(conn, team_id)
+            if int(p["team_id"] or 0) == team_id:
+                s -= old_price
+            return s
+
+        if _spent_excluding(new_tid) + new_price > int(new_team["purse_total"]):
+            return RedirectResponse("/admin?msg=Team+cannot+afford+price", status_code=303)
         conn.execute(
             "UPDATE players SET team_id = ?, sold_price = ? WHERE id = ?",
             (new_tid, new_price, pid),
         )
-    return RedirectResponse("/admin?msg=Sale+corrected", status_code=303)
+        if old_tid:
+            sync_team_purse(conn, old_tid)
+        if new_tid:
+            sync_team_purse(conn, new_tid)
+    if return_to.strip().lower() == "players":
+        anchor = "sold-players"
+    elif return_team.strip().isdigit():
+        anchor = f"team-{return_team.strip()}"
+    else:
+        anchor = "sold-players"
+    return _admin_back("Sale corrected", anchor=anchor, return_to=return_to)
+
+
+@app.post("/admin/player/{pid}/return-to-auction")
+def admin_player_return_to_auction(
+    request: Request,
+    pid: int,
+    target: str = Form("unsold"),
+    return_team: str = Form(""),
+    return_to: str = Form(""),
+):
+    """Remove sold player from team and put back in pool or unsold list (purse refunded)."""
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    dest = "pool" if target.strip().lower() == "pool" else "unsold"
+    with get_conn() as conn:
+        live = conn.execute("SELECT current_player_id FROM auction_state WHERE id = 1").fetchone()
+        if live and live["current_player_id"] == pid:
+            return RedirectResponse("/admin?msg=Player+is+on+block", status_code=303)
+        p = conn.execute("SELECT * FROM players WHERE id = ?", (pid,)).fetchone()
+        if not p or p["is_icon_player"]:
+            return RedirectResponse("/admin?msg=Cannot+return+icon", status_code=303)
+        if p["status"] != "sold":
+            return RedirectResponse("/admin?msg=Only+sold+players", status_code=303)
+        old_tid = int(p["team_id"] or 0)
+        conn.execute(
+            """
+            UPDATE players SET status = ?, team_id = NULL, sold_price = NULL
+            WHERE id = ?
+            """,
+            (dest, pid),
+        )
+        if old_tid:
+            sync_team_purse(conn, old_tid)
+    label = "pool" if dest == "pool" else "unsold list"
+    if return_to.strip().lower() == "players":
+        anchor = "auction-unsold"
+    elif return_team.strip().isdigit():
+        anchor = f"team-{return_team.strip()}"
+    else:
+        anchor = "auction-unsold"
+    return _admin_back(f"Player back on {label}", anchor=anchor, return_to=return_to)
+
+
+@app.post("/admin/post-ended-message")
+def admin_post_ended_message(
+    request: Request,
+    auction_ended_message: str = Form(...),
+    title: str = Form("Auction finished"),
+):
+    """Save ended message and publish it on the home page for everyone."""
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    msg = auction_ended_message.strip()[:4000]
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE event_settings SET auction_ended_message = ?,
+                auction_status = 'ended', updated_at = datetime('now') WHERE id = 1
+            """,
+            (msg,),
+        )
+    return RedirectResponse("/admin?msg=Ended+message+posted+for+everyone", status_code=303)
 
 
 @app.post("/admin/announcement")
@@ -1097,7 +1288,7 @@ def admin_announcement(
             INSERT INTO announcements (title, body, pinned, show_on_live, created_at)
             VALUES (?, ?, ?, ?, datetime('now'))
             """,
-            (title, body, 1 if pinned == "on" else 0, 1 if show_on_live == "on" else 0),
+            (title, body, 1, 1),
         )
     return RedirectResponse("/admin", status_code=303)
 
@@ -1176,20 +1367,44 @@ def admin_sell_and_next(request: Request):
 
 
 @app.get("/admin/export")
-def admin_export(request: Request):
+def admin_export_players_xlsx(request: Request):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login")
-    output = io.StringIO()
-    w = csv.writer(output)
     with get_conn() as conn:
-        for r in conn.execute(
-            "SELECT name, phone, password_plain_admin, base_price, status, batch_id, team_id, sold_price FROM players"
-        ):
-            w.writerow(r)
+        data = players_xlsx(conn)
     return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=auction_export.csv"},
+        iter([data]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="ypl_players.xlsx"'},
+    )
+
+
+@app.get("/admin/export/players.png")
+def admin_export_players_png(request: Request):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login")
+    try:
+        with get_conn() as conn:
+            data = players_png(conn)
+    except RuntimeError:
+        return RedirectResponse("/admin?msg=PNG+export+unavailable", status_code=303)
+    return StreamingResponse(
+        iter([data]),
+        media_type="image/png",
+        headers={"Content-Disposition": 'attachment; filename="ypl_players.png"'},
+    )
+
+
+@app.get("/admin/export/bids")
+def admin_export_bids_xlsx(request: Request):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login")
+    with get_conn() as conn:
+        data = bids_xlsx(conn)
+    return StreamingResponse(
+        iter([data]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="ypl_bids.xlsx"'},
     )
 
 

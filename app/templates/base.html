@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}Yellampalli Cricket Auction {{ branding().event_year }}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/style.css?v=20271224" />
+  <link rel="stylesheet" href="/static/style.css?v=20271232" />
 </head>
 <body class="{% block body_class %}{% endblock %} role-{{ request.session.get('role') or 'guest' }}">
   {% set role = request.session.get('role') %}
@@ -30,11 +30,13 @@
         {% if role == 'admin' %}
           <a href="/live">Run auction</a>
           <a href="/admin">Admin console</a>
+          <a href="/admin/players">Player desk</a>
           <a href="/logout" class="nav-logout-btn">Logout</a>
         {% elif role == 'captain' %}
           <span class="nav-you">{{ request.session.get('team_label', 'Team') }}</span>
           <a href="/captain">Bid</a>
           <a href="/live">Live</a>
+          <a href="/captain/export">Export</a>
           <a href="/logout" class="nav-logout-btn">Logout</a>
         {% elif role == 'player' %}
           <a href="/player">Profile</a>
@@ -43,7 +45,9 @@
         {% elif path.startswith('/admin/login') or path.startswith('/captain/login') or path.startswith('/player/login') %}
           <a href="/">Home</a>
           <a href="/live">Live</a>
+          <a href="/player/login" class="nav-highlight">Player login</a>
         {% else %}
+          <a href="/player/login" class="nav-highlight">Player login</a>
           <a href="/live">Live hall</a>
           <a href="/captain/login">Captain</a>
           <a href="/admin/login">Admin</a>
@@ -51,6 +55,25 @@
       </nav>
     </div>
   </header>
+
+  {% if not path.startswith('/admin/login') and not path.startswith('/captain/login') and not path.startswith('/player/login') %}
+  <div id="global-live-strip" class="global-live-strip" aria-live="polite">
+    <div class="wrap gls-inner">
+      <span id="gls-status-pill" class="gls-status-pill pill-idle">—</span>
+      <strong id="gls-player">—</strong>
+      <span id="gls-bid" class="gls-bid"></span>
+      <span id="gls-timer" class="gls-timer"></span>
+      <span id="gls-viewers" class="gls-viewers" title="Watching now">—</span>
+      {% if role == 'captain' %}
+      <a href="/captain" class="gls-cta">Bid now</a>
+      {% elif role != 'admin' %}
+      <a href="/live" class="gls-cta">Watch</a>
+      {% endif %}
+    </div>
+  </div>
+  <script src="/static/live-strip.js?v=20271230"></script>
+  {% endif %}
+
   <main class="wrap">
     {% block content %}{% endblock %}
   </main>
