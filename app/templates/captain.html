@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set team = room.team %}
+{% block title %}{{ team.display_name }} · Captain{% endblock %}
+{% block body_class %}captain-room captain-one-page team-theme-{{ team.id }}{% endblock %}
+{% block content %}
+
+<header class="captain-banner compact">
+  <div class="captain-banner-inner">
+    <div>
+      <p class="captain-eyebrow">{{ team.admin_label }}</p>
+      <h1 class="captain-team-name">{{ team.display_name }}</h1>
+    </div>
+  </div>
+</header>
+
+<div class="captain-stats compact-stats">
+  <div class="captain-stat"><span class="lbl">Purse</span><strong id="cap-purse">—</strong></div>
+  <div class="captain-stat"><span class="lbl">Max bid</span><strong id="cap-maxbid">—</strong></div>
+  <div class="captain-stat"><span class="lbl">Squad</span><strong id="cap-squad">—</strong></div>
+  <div class="captain-stat"><span class="lbl">Spent</span><strong id="cap-spent">—</strong></div>
+  <div class="captain-stat"><span class="lbl">In auction</span><strong id="cap-total-players">—</strong></div>
+</div>
+
+<div id="cap-sale-banner" class="sale-banner hidden"></div>
+<div id="cap-ended-banner" class="auction-ended-custom hidden"></div>
+<section class="card captain-bid-card" id="cap-bid-panel">
+  <p class="muted small">Loading auction…</p>
+</section>
+
+<h2 class="section-label">All teams</h2>
+<p class="small muted">Player waiting list is on the <a href="/">home page</a> only.</p>
+<div id="cap-team-board" class="team-board-grid team-board-animated"></div>
+
+<div class="captain-dash-grid">
+  <div class="card dash-tile wide"><h3 class="section-label">Your squad</h3><ul id="cap-squad-list" class="compact-list"></ul></div>
+</div>
+
+<details class="card captain-settings">
+  <summary>Change team name</summary>
+  <form method="post" action="/captain/team" class="form-stack" style="margin-top:.5rem">
+    <label>Name<input name="display_name" value="{{ team.display_name }}" required /></label>
+    <button class="btn" type="submit">Save</button>
+  </form>
+</details>
+
+<script src="/static/captain.js?v=20271223"></script>
+{% endblock %}

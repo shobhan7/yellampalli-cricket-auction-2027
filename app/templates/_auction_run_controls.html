@@ -1,0 +1,104 @@
+{# Organiser auction controls — pause/resume always first #}
+<div class="pause-resume-row pause-resume-top" aria-label="Pause or resume countdown">
+  <form method="post" action="/admin/auction/pause" class="timer-pause-form">
+    <input type="hidden" name="paused" value="1" />
+    <button type="submit" class="ctrl-btn ctrl-pause ctrl-big">⏸ PAUSE</button>
+  </form>
+  <form method="post" action="/admin/auction/pause" class="timer-pause-form">
+    <input type="hidden" name="paused" value="0" />
+    <button type="submit" class="ctrl-btn ctrl-resume ctrl-big">▶ RESUME</button>
+  </form>
+</div>
+
+<div class="status-row auction-status-row">
+  <span class="status-pill status-{{ settings.auction_status }}" id="auction-status-pill">{{ settings.auction_status|upper }}</span>
+  <span class="muted small"><strong>{{ pool|length }}</strong> waiting · <strong>{{ unsold_list|length if unsold_list is defined else 0 }}</strong> unsold</span>
+</div>
+
+<div class="admin-now-board">
+  <p class="on-block-label">Now on auction</p>
+  <p class="admin-now-name" id="admin-player-name">
+    {% if snap and snap.current_player %}{{ snap.current_player.name }}{% else %}—{% endif %}
+  </p>
+  <p class="admin-now-bid" id="admin-bid-line">
+    {% if snap and snap.current_player %}
+    ₹{{ "{:,}".format((snap.state or {}).get('current_bid', 0) or 0) }}{% if snap.high_team_name %} · {{ snap.high_team_name }}{% endif %}
+    {% else %}Press START NEXT{% endif %}
+  </p>
+  <p class="admin-now-timer timer" id="admin-timer">—</p>
+  <span class="paused-banner{% if not (state and state.paused) %} hidden{% endif %}" id="admin-paused-tag">⏸ Paused</span>
+</div>
+
+{% if settings.auction_status != 'live' %}
+<form method="post" action="/admin/auction/start" class="start-auction-form">
+  <button type="submit" class="btn-go-live">▶ START AUCTION NOW</button>
+</form>
+{% endif %}
+
+<div class="control-grid auction-main-buttons auction-simple-buttons">
+  <form method="post" action="/admin/auction/next">
+    <button type="submit" class="ctrl-btn ctrl-start live-ctrl-main" {% if not pool %}disabled title="Add players first"{% endif %}>
+      START NEXT
+      {% if next_in_pool %}<span class="ctrl-sub">{{ next_in_pool.name }}</span>{% endif %}
+    </button>
+  </form>
+  <form method="post" action="/admin/auction/sell-and-next">
+    <button type="submit" class="ctrl-btn ctrl-sell live-ctrl-main">✓ SOLD → NEXT</button>
+  </form>
+  <form method="post" action="/admin/auction/end" onsubmit="return confirm('End auction? Bidding will close.');">
+    <button type="submit" class="ctrl-btn ctrl-end live-ctrl-main">END</button>
+  </form>
+</div>
+
+{% if return_to is defined and return_to == 'live' %}
+<details class="admin-more-controls">
+  <summary>Jump to player · timer length</summary>
+  <form method="post" action="/admin/auction/lot" class="pick-next-form card-inline">
+    <label class="pick-label">Player
+      <select name="player_id" required>
+        {% for p in pool_all %}
+        <option value="{{ p.id }}">{{ p.name }}{% if p.status == 'unsold' %} (unsold){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn primary live-touch-btn" {% if not pool_all %}disabled{% endif %}>Call now</button>
+  </form>
+  <div class="auction-run-bar timer-controls-bar">
+    <form method="post" action="/admin/settings/lot-seconds" class="auction-run-form">
+      <label class="run-field run-field-narrow">
+        <span class="run-label">Seconds per player</span>
+        <input name="lot_seconds" type="number" min="10" max="120" step="5" value="{{ lot_seconds }}" inputmode="numeric" />
+      </label>
+      <button type="submit" class="btn live-touch-btn">Save</button>
+    </form>
+  </div>
+</details>
+{% else %}
+<form method="post" action="/admin/auction/lot" class="pick-next-form card-inline">
+  <label class="pick-label">Jump to player
+    <select name="player_id" required>
+      {% for p in pool_all %}
+      <option value="{{ p.id }}">{{ p.name }}{% if p.status == 'unsold' %} (unsold){% endif %}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn primary live-touch-btn" {% if not pool_all %}disabled{% endif %}>Call now</button>
+</form>
+<details class="admin-more-controls">
+  <summary>Timer length</summary>
+  <div class="auction-run-bar timer-controls-bar">
+    <form method="post" action="/admin/settings/lot-seconds" class="auction-run-form">
+      <label class="run-field run-field-narrow">
+        <span class="run-label">Seconds per player</span>
+        <input name="lot_seconds" type="number" min="10" max="120" step="5" value="{{ lot_seconds }}" inputmode="numeric" />
+      </label>
+      <button type="submit" class="btn live-touch-btn">Save</button>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+<div id="admin-bid-feed" class="bid-feed small admin-bid-feed"></div>
+{% if return_to is not defined or return_to != 'live' %}
+<div id="live-admin-lists" class="live-admin-lists"></div>
+{% endif %}

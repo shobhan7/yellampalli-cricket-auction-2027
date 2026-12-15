@@ -1,0 +1,23 @@
+# Optional: connect repo on https://render.com → New Blueprint
+services:
+  - type: web
+    name: yellampalli-auction
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: AUCTION_DATA_DIR
+        value: /app/data
+      - key: AUCTION_SECRET_KEY
+        generateValue: true
+      - key: ADMIN_PIN
+        sync: false
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASS
+        sync: false
+    disk:
+      name: auction-data
+      mountPath: /app/data
+      sizeGB: 1

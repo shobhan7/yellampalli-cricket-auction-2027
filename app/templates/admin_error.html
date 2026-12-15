@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Admin error{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Admin page error</h1>
+  <p class="error">{{ message }}</p>
+  <p><a href="/admin/login">Back to login</a> · <a href="/admin">Retry admin</a></p>
+</div>
+{% endblock %}

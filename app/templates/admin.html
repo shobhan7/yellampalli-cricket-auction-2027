@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}Admin console{% endblock %}
+{% block body_class %}admin-page admin-console-page{% endblock %}
+{% block content %}
+{% set ended = settings.auction_status == 'ended' %}
+<header class="admin-hero-strip">
+  <div>
+    <h1 class="admin-hero-title">Organiser desk</h1>
+    <p class="muted small">{% if ended %}Auction <strong>ended</strong> — edit teams & players below.{% else %}Run bidding here or on <a href="/live">live screen</a>.{% endif %}</p>
+  </div>
+  <div class="admin-hero-actions">
+    <a class="btn primary" href="/live" target="_blank">Live screen</a>
+    <a class="btn secondary" href="/admin/export">Export</a>
+    <a class="btn secondary" href="/logout">Logout</a>
+  </div>
+</header>
+{% if import_msg %}<p class="flash-banner">{{ import_msg }}</p>{% endif %}
+{% if flash_msg %}<p class="flash-banner">{{ flash_msg }}</p>{% endif %}
+
+{% if not ended %}
+<section class="card admin-console-run card-festival">
+  <h2 class="admin-title">Live auction</h2>
+  {% include "_auction_run_controls.html" %}
+</section>
+{% else %}
+<p class="flash-banner ended-admin-banner">Bidding closed. Update <strong>all team squads</strong>, prices, icons, and names — then save ended message on home.</p>
+{% endif %}
+
+<div class="admin-console-grid">
+  <section class="card {% if ended %}card-festival{% else %}card-teal{% endif %}">
+    <h2 class="admin-title">{% if ended %}Final teams — edit all squads{% else %}Teams — captain, icon, squads{% endif %}</h2>
+    <p class="small muted">One <strong>icon</strong> per team. <strong>Sold stays sold</strong> — use <em>Correct</em> to fix team/price. {% if ended %}Assign remaining <strong>pool/unsold</strong> with Sell to team.{% endif %}</p>
+    {% for t in teams %}
+    {% if t.is_active %}
+    <div class="team-admin-block team-theme-{{ t.id }}">
+      <h3 class="admin-sub-title">{{ t.display_name or t.admin_label }}</h3>
+      <form method="post" action="/admin/team/{{ t.id }}/display-name" class="form-row pin-row">
+        <label>Team name<input name="display_name" value="{{ t.display_name }}" required /></label>
+        <button class="btn small" type="submit">Save</button>
+      </form>
+      <form method="post" action="/admin/team/{{ t.id }}/captain-name" class="form-row pin-row">
+        <label>Captain name<input name="captain_name" value="{{ t.captain_name or '' }}" placeholder="Captain" /></label>
+        <button class="btn small" type="submit">Save</button>
+      </form>
+      <form method="post" action="/admin/team/{{ t.id }}/pin" class="form-row pin-row">
+        <span>Captain PIN</span>
+        <input name="captain_pin" value="{{ t.captain_pin }}" size="6" />
+        <button class="btn small" type="submit">Save PIN</button>
+      </form>
+      <form method="post" action="/admin/team/{{ t.id }}/icon" class="form-row">
+        <label>Icon player
+          <select name="player_id">
+            <option value="">— pool / unsold —</option>
+            {% for p in pick_pool %}
+            <option value="{{ p.id }}">{{ p.name }} ({{ p.status }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button class="btn small" type="submit">Set icon</button>
+      </form>
+      <ul class="team-squad-mini">
+        {% for p in team_squads.get(t.id, []) %}
+        <li class="team-squad-edit">
+          {% if p.is_icon_player %}★{% endif %} {{ p.name }}
+          {% if p.status == 'sold' and not p.is_icon_player %}
+          <form method="post" action="/admin/player/{{ p.id }}/correct-sale" class="player-assign-form squad-correct-form">
+            <select name="team_id">
+              {% for ot in teams %}{% if ot.is_active %}
+              <option value="{{ ot.id }}" {% if ot.id == t.id %}selected{% endif %}>{{ ot.display_name or ot.admin_label }}</option>
+              {% endif %}{% endfor %}
+            </select>
+            <input name="sold_price" type="number" min="0" value="{{ p.sold_price or 0 }}" size="7" />
+            <button class="btn small" type="submit">Correct</button>
+          </form>
+          {% elif p.is_icon_player %}
+          <span class="muted small">icon</span>
+          {% endif %}
+        </li>
+        {% else %}
+        <li class="muted">No players on this team yet</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </section>
+
+  <section class="card card-teal">
+    <h2 class="admin-title">Event & home page</h2>
+    <form method="post" action="/admin/settings" class="form-stack">
+      <label>Headline<input name="live_headline" value="{{ settings.live_headline or '' }}" maxlength="200" /></label>
+      <label>Subtitle<input name="live_subtitle" value="{{ settings.live_subtitle or '' }}" maxlength="300" /></label>
+      <label>Message when auction ends <span class="muted">(home page)</span>
+        <textarea name="auction_ended_message" rows="4">{{ settings.auction_ended_message or '' }}</textarea>
+      </label>
+      <div class="form-row">
+        <label>Year<input name="event_year" type="number" value="{{ settings.event_year or 2027 }}" min="2024" max="2100" /></label>
+        <label>Teams<input name="num_teams" type="number" value="{{ settings.num_teams or 4 }}" min="2" max="4" /></label>
+      </div>
+      <div class="form-row">
+        <label>Purse / team<input name="purse_per_team" type="number" value="{{ settings.purse_per_team }}" /></label>
+        <label>Base price<input name="default_base_price" type="number" value="{{ settings.default_base_price }}" /></label>
+      </div>
+      <label>Scheduled start <span class="muted">(optional — home countdown)</span>
+        <input type="datetime-local" name="auction_scheduled_at" value="{{ scheduled_input }}" />
+      </label>
+      <input type="hidden" name="min_bid_step" value="{{ settings.min_bid_step }}" />
+      <input type="hidden" name="squad_min" value="{{ settings.squad_min }}" />
+      <input type="hidden" name="squad_max" value="{{ settings.squad_max }}" />
+      <input type="hidden" name="squad_target" value="{{ settings.squad_target }}" />
+      <input type="hidden" name="active_batch_id" value="" />
+      <button class="btn primary" type="submit">Save</button>
+    </form>
+    <form method="post" action="/admin/settings/reactions" class="reactions-admin-toggle">
+      {% if settings.reactions_enabled is not defined or settings.reactions_enabled %}
+      <input type="hidden" name="enabled" value="0" />
+      <button type="submit" class="btn small">Crowd reactions off</button>
+      {% else %}
+      <input type="hidden" name="enabled" value="1" />
+      <button type="submit" class="btn small primary">Crowd reactions on</button>
+      {% endif %}
+    </form>
+  </section>
+
+  <section class="card card-orange">
+    <h2 class="admin-title">Players ({{ players|length }})</h2>
+    <form method="post" action="/admin/player/add" class="add-player-form form-row">
+      <label>Name<input name="name" required /></label>
+      <label>Mobile<input name="mobile" inputmode="numeric" placeholder="optional" /></label>
+      <input type="hidden" name="base_price" value="{{ settings.default_base_price }}" />
+      <button type="submit" class="btn primary">Add</button>
+    </form>
+    <form method="post" action="/admin/players/import" enctype="multipart/form-data" class="form-row import-row">
+      <input type="file" name="file" accept=".xlsx,.csv" />
+      <button class="btn" type="submit">Import CSV</button>
+    </form>
+    <ul class="player-roster-admin">
+      {% for p in players %}
+      <li class="player-roster-row status-{{ p.status }}">
+        <form method="post" action="/admin/player/{{ p.id }}/update" class="player-edit-form">
+          <input name="name" value="{{ p.name }}" aria-label="Name" />
+          <input name="phone" value="{{ p.phone }}" aria-label="Mobile" />
+          <input type="hidden" name="password" value="{{ p.password_plain_admin }}" />
+          <input type="hidden" name="base_price" value="{{ p.base_price }}" />
+          <span class="status-chip">{{ p.status }}</span>
+          <button class="btn small" type="submit">Save</button>
+        </form>
+        {% if p.status in ('pool', 'unsold') %}
+        <form method="post" action="/admin/player/{{ p.id }}/assign-team" class="player-assign-form">
+          <select name="team_id" required>
+            {% for t in teams %}{% if t.is_active %}
+            <option value="{{ t.id }}">{{ t.display_name or t.admin_label }}</option>
+            {% endif %}{% endfor %}
+          </select>
+          <input name="sold_price" type="number" min="0" value="{{ p.base_price }}" size="7" />
+          <button class="btn small" type="submit">Sell to team</button>
+        </form>
+        {% elif p.status == 'sold' %}
+        <form method="post" action="/admin/player/{{ p.id }}/correct-sale" class="player-assign-form">
+          <select name="team_id" required>
+            {% for t in teams %}{% if t.is_active %}
+            <option value="{{ t.id }}" {% if p.team_id == t.id %}selected{% endif %}>{{ t.display_name or t.admin_label }}</option>
+            {% endif %}{% endfor %}
+          </select>
+          <input name="sold_price" type="number" min="0" value="{{ p.sold_price or 0 }}" size="7" />
+          <button class="btn small" type="submit">Correct sale</button>
+        </form>
+        {% endif %}
+        <form method="post" action="/admin/player/{{ p.id }}/delete">
+          <button class="btn small btn-ghost" type="submit" title="Remove">×</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if not ended %}
+  <section class="card danger-reset-card">
+    <h2 class="admin-title">Reset mock auction</h2>
+    <p class="small muted">Practice run only — type <strong>RESET MOCK</strong>.</p>
+    <form method="post" action="/admin/auction/reset-mock" class="danger-zone" onsubmit="return confirm('Reset mock auction?');">
+      <input name="confirm_text" required placeholder="RESET MOCK" autocomplete="off" />
+      <button type="submit" class="btn small">Reset mock</button>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card card-purple">
+    <h2 class="admin-title">Home announcements</h2>
+    <form method="post" action="/admin/announcement" class="form-stack">
+      <label>Title<input name="title" required /></label>
+      <label>Message<textarea name="body" rows="2" required></textarea></label>
+      <input type="hidden" name="show_on_live" value="1" />
+      <button class="btn" type="submit">Post</button>
+    </form>
+    {% for post in posts[:3] %}
+    <p class="small announce-snippet"><strong>{{ post.title }}</strong> — {{ post.body }}</p>
+    {% endfor %}
+  </section>
+</div>
+{% if not ended %}<script src="/static/admin.js?v=20271224"></script>{% endif %}
+{% endblock %}

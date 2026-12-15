@@ -1,0 +1,12 @@
+data/
+__pycache__/
+**/__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.env.local
+credentials.local.md
+*.db
+last_error.log
+uploads/

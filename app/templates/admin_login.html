@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Admin login{% endblock %}
+{% block content %}
+<div class="card narrow login-card">
+  <span class="eyebrow-pill">Organiser desk</span>
+  <h1>Admin login</h1>
+
+  {% if pin_error %}<p class="error">{{ pin_error }}</p>{% endif %}
+  <form method="post" action="/admin/login" class="form-stack">
+    <label>Organiser PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" required autofocus /></label>
+    <button class="btn primary" type="submit">Enter auction desk</button>
+  </form>
+  <p class="small muted">PIN is set in server env <code>ADMIN_PIN</code> or <code>credentials.local.md</code> on your machine.</p>
+</div>
+{% endblock %}

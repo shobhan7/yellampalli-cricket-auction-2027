@@ -1,0 +1,16 @@
+# Netlify does NOT run Python. You need the app on Render first.
+#
+# FIX (required): open this file and replace REPLACE-ME with your Render service name
+# Example: yellampalli-auction → https://yellampalli-auction.onrender.com
+#
+# Test Render directly: https://YOUR-SERVICE.onrender.com/health  → {"ok":true}
+# Then deploy Netlify again after editing below.
+
+[build]
+  publish = "public"
+
+[[redirects]]
+  from = "/*"
+  to = "https://REPLACE-ME.onrender.com/:splat"
+  status = 200
+  force = true

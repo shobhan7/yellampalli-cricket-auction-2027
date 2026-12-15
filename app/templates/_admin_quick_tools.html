@@ -1,0 +1,45 @@
+<details class="admin-quick-tools" open>
+  <summary>Add player quickly</summary>
+  <form method="post" action="/admin/player/add" class="add-player-form">
+    <label>Name<input name="name" type="text" placeholder="Player name" autocomplete="name" /></label>
+    <label>Mobile<input name="mobile" type="tel" inputmode="numeric" placeholder="10-digit mobile" required /></label>
+    <label>Group
+      <select name="batch_id">
+        <option value="">No group</option>
+        {% for b in batches %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <input type="hidden" name="base_price" value="{{ settings.default_base_price }}" />
+    {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}" />{% endif %}
+    <button type="submit" class="btn primary live-touch-btn">Add to pool</button>
+  </form>
+</details>
+
+{% if unsold_list %}
+<details class="admin-quick-tools">
+  <summary>Unsold — bid again ({{ unsold_list|length }})</summary>
+  <p class="small muted">No bids when timer ends → unsold. Tap to put them back on block.</p>
+  <ul class="unsold-quick-list">
+    {% for p in unsold_list %}
+    <li>
+      {{ p.name }}{% if p.batch_name %} <span class="muted">· {{ p.batch_name }}</span>{% endif %}
+      <form method="post" action="/admin/auction/lot" class="inline">
+        <input type="hidden" name="player_id" value="{{ p.id }}" />
+        <button type="submit" class="btn small">Bid again</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+
+<form method="post" action="/admin/settings/reactions" class="reactions-admin-toggle">
+  {% if settings.reactions_enabled is not defined or settings.reactions_enabled %}
+  <input type="hidden" name="enabled" value="0" />
+  <button type="submit" class="btn small">Turn off crowd reactions</button>
+  {% else %}
+  <input type="hidden" name="enabled" value="1" />
+  <button type="submit" class="btn small primary">Turn on crowd reactions</button>
+  {% endif %}
+  <span class="small muted">Fire / clap / six — everyone sees floats on this screen</span>
+</form>

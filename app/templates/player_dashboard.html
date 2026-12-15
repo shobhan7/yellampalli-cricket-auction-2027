@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}My profile{% endblock %}
+{% block body_class %}player-page {{ player_team_class }}{% endblock %}
+{% block content %}
+<div class="card player-hero">
+  <h1>{{ player.name }}</h1>
+  <p class="player-team-line" id="player-team-line">
+    {% if team_name %}Your team: <strong>{{ team_name }}</strong>{% else %}Not on a team yet{% endif %}
+  </p>
+  <p>Status: <strong class="status-{{ player.status }}" id="player-status">{{ player.status }}</strong></p>
+  {% if player.status == 'sold' %}
+  <p>Sold for: ₹{{ "{:,}".format(player.sold_price or 0) }}</p>
+  {% endif %}
+  <p class="support-line muted small">Organiser support: <a href="tel:9440036414">9440036414</a></p>
+</div>
+
+<div class="card card-accent" id="player-live-lot" data-player-name="{{ player.name }}">
+  <h2 class="section-label">Live auction</h2>
+  <p class="lot-name" id="player-lot-text">Loading…</p>
+  <p class="timer" id="player-lot-timer"></p>
+  <p><a class="btn primary" href="/live">Live hall</a></p>
+</div>
+
+<section class="card">
+  <h2 class="section-label">Your bidding history</h2>
+  <p class="small muted">Every bid placed when you were on the block.</p>
+  <ul id="player-bid-history" class="bid-history-list"></ul>
+</section>
+
+<section class="card">
+  <h2 class="section-label">All teams & squads</h2>
+  <p class="small muted">Same view for every player — your team card is highlighted.</p>
+  <div id="player-teams-grid" class="team-board-grid"></div>
+</section>
+
+<script src="/static/player.js?v=20271224"></script>
+{% endblock %}

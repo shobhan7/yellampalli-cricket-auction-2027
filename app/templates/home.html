@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block body_class %}home-page{% endblock %}
+{% block content %}
+<section class="hero card hero-festival anim-fade-in">
+  <span class="eyebrow-pill pill-gold">Sankranthi {{ settings.event_year or branding().event_year }}</span>
+  <h1 class="hero-headline">{{ settings.live_headline or 'Yellampalli Cricket Player Auction' }}</h1>
+  {% if settings.live_subtitle %}
+  <p class="lead hero-sub">{{ settings.live_subtitle }}</p>
+  {% else %}
+  <p class="lead hero-sub">Village Premier League — live bidding and team standings on other pages.</p>
+  {% endif %}
+
+  <div id="home-live-board" class="home-live-board" aria-live="polite">
+    <p class="home-live-label">Live now</p>
+    <p class="home-live-player" id="home-live-player">Loading…</p>
+    <p class="home-live-bid" id="home-live-bid"></p>
+    <p class="home-live-timer timer" id="home-live-timer">—</p>
+  </div>
+
+  <div id="home-ended-block" class="auction-ended-custom home-ended anim-rise{% if settings.auction_status != 'ended' %} hidden{% endif %}">
+    {% if settings.auction_ended_message %}
+    <div class="ended-rich" id="home-ended-text">{{ settings.auction_ended_message }}</div>
+    {% else %}
+    <p class="muted" id="home-ended-text">Auction finished — organiser can add a thank-you message in admin.</p>
+    {% endif %}
+  </div>
+
+  <div class="stat-chips">
+    <div class="stat-chip chip-blue"><span>{{ roster_stats.total }}</span> registered</div>
+    <div class="stat-chip chip-gold"><span>{{ roster_stats.pool + roster_stats.unsold }}</span> to sell</div>
+    <div class="stat-chip chip-green"><span>{{ roster_stats.sold }}</span> sold</div>
+    <div class="stat-chip chip-purple"><span>{{ roster_stats.unsold }}</span> unsold</div>
+  </div>
+
+  <div class="cricket-facts">
+    <div class="fact-tile fact-blue"><strong>{{ settings.num_teams or 4 }}</strong> teams</div>
+    <div class="fact-tile fact-gold"><strong>₹{{ (settings.purse_per_team or 2000000) // 100000 }}L</strong> purse</div>
+    <div class="fact-tile fact-green"><strong>{{ settings.lot_seconds or 30 }}s</strong> per lot</div>
+    <div class="fact-tile fact-orange"><strong>{{ settings.squad_min or 10 }}–{{ settings.squad_max or 16 }}</strong> squad</div>
+  </div>
+
+  <div id="home-countdown" class="countdown" data-scheduled="{{ settings.auction_scheduled_at or '' }}"></div>
+
+  <div class="hero-actions">
+    <a class="btn primary btn-xl" href="/live">Team standings / live</a>
+    {% if not request.session.get('role') %}
+    <a class="btn secondary" href="/player/login">Player login</a>
+    <a class="btn secondary" href="/captain/login">Captain</a>
+    {% elif request.session.get('role') == 'captain' %}
+    <a class="btn secondary" href="/captain">Open bidding</a>
+    {% elif request.session.get('role') == 'admin' %}
+    <a class="btn secondary" href="/admin">Organiser desk</a>
+    {% endif %}
+  </div>
+</section>
+
+{% for post in posts %}
+<article class="card card-announce anim-fade-in">
+  <h2 class="section-label">{{ post.title }}</h2>
+  <p>{{ post.body }}</p>
+</article>
+{% endfor %}
+
+<section class="card card-roster anim-fade-in">
+  <h2 class="section-label">Registered players ({{ roster|length }})</h2>
+  <p class="small muted">This list appears <strong>only here</strong> — not on live or captain pages. Names only (no mobile).</p>
+  <div class="roster-grid">
+    {% for p in roster %}
+    <div class="roster-cell status-{{ p.status }}">
+      <span class="roster-name">{{ p.name }}</span>
+      <span class="status-dot" title="{{ p.status }}"></span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+<script src="/static/home.js?v=20271223"></script>
+{% endblock %}

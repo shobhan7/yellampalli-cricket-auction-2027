@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Captain error{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Could not open bidding hall</h1>
+  <p class="error">{{ message }}</p>
+  <p class="muted small">Try logout, close all tabs, then log in again with your team PIN.</p>
+  <p>
+    <a class="btn primary" href="/logout">Logout</a>
+    <a class="btn secondary" href="/captain/login">Captain login</a>
+  </p>
+</div>
+{% endblock %}

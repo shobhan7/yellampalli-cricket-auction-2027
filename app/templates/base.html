@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}Yellampalli Cricket Auction {{ branding().event_year }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css?v=20271224" />
+</head>
+<body class="{% block body_class %}{% endblock %} role-{{ request.session.get('role') or 'guest' }}">
+  {% set role = request.session.get('role') %}
+  {% set path = request.url.path %}
+  <header class="site-header">
+    <div class="wrap header-inner">
+      {% if role == 'admin' %}
+        <a href="/live" class="brand">
+      {% elif role == 'captain' %}
+        <a href="/captain" class="brand">
+      {% elif role == 'player' %}
+        <a href="/player" class="brand">
+      {% else %}
+        <a href="/" class="brand">
+      {% endif %}
+        <span class="brand-mark">YC</span>
+        <span class="brand-text">
+          Yellampalli Cricket Auction
+          <span>Sankranthi {{ branding().event_year }} · Village Premier League</span>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Main">
+        {% if role == 'admin' %}
+          <a href="/live">Run auction</a>
+          <a href="/admin">Admin console</a>
+          <a href="/logout" class="nav-logout-btn">Logout</a>
+        {% elif role == 'captain' %}
+          <span class="nav-you">{{ request.session.get('team_label', 'Team') }}</span>
+          <a href="/captain">Bid</a>
+          <a href="/live">Live</a>
+          <a href="/logout" class="nav-logout-btn">Logout</a>
+        {% elif role == 'player' %}
+          <a href="/player">Profile</a>
+          <a href="/live">Live</a>
+          <a href="/logout" class="nav-logout-btn">Logout</a>
+        {% elif path.startswith('/admin/login') or path.startswith('/captain/login') or path.startswith('/player/login') %}
+          <a href="/">Home</a>
+          <a href="/live">Live</a>
+        {% else %}
+          <a href="/live">Live hall</a>
+          <a href="/captain/login">Captain</a>
+          <a href="/admin/login">Admin</a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer wrap">
+    Yellampalli village cricket · Organiser support: <a href="tel:9440036414">9440036414</a>
+  </footer>
+</body>
+</html>
