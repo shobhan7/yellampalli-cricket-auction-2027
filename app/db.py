@@ -215,8 +215,17 @@ def init_db() -> None:
         )
         _ensure_column(conn, "auction_state", "last_sale_json", "TEXT")
         _ensure_column(conn, "teams", "is_active", "INTEGER NOT NULL DEFAULT 1")
+        _ensure_column(conn, "teams", "captain_player_id", "INTEGER")
+        _ensure_column(conn, "event_settings", "tracker_info_text", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "event_settings", "site_theme", "TEXT NOT NULL DEFAULT 'ocean'")
+        _ensure_column(conn, "event_settings", "admin_pin", "TEXT NOT NULL DEFAULT ''")
         # Traditional auction: no group queue
         conn.execute("UPDATE event_settings SET active_batch_id = NULL WHERE id = 1")
+        from app.archive import ensure_archive_table
+        from app.seasons import ensure_season_table
+
+        ensure_archive_table(conn)
+        ensure_season_table(conn)
         settings_row = get_settings(conn)
         sync_num_teams(conn, int(settings_row["num_teams"] or 4))
 
@@ -246,11 +255,55 @@ def team_squad_count(conn: sqlite3.Connection, team_id: int) -> int:
     row = conn.execute(
         """
         SELECT COUNT(*) AS c FROM players
-        WHERE team_id = ? AND status IN ('icon', 'sold')
+        WHERE team_id = ? AND status IN ('icon', 'sold', 'captain')
         """,
         (team_id,),
     ).fetchone()
     return int(row["c"])
+
+
+# Players who may still go through the live auction block.
+AUCTION_BLOCK_STATUSES = ("pool", "unsold", "live")
+
+
+def auction_eligible_sql(extra: str = "") -> str:
+    """SQL fragment: icon + captain slots are reserved and never auctioned."""
+    base = (
+        "is_icon_player = 0 AND status IN ('pool', 'unsold', 'live') "
+        "AND status NOT IN ('icon', 'captain')"
+    )
+    return f"({base}){extra}"
+
+
+def team_squad_summary(conn: sqlite3.Connection, team_id: int) -> dict:
+    settings = get_settings(conn)
+    squad_max = int(settings["squad_max"] or 16)
+    icon_n = int(
+        conn.execute(
+            "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status = 'icon'",
+            (team_id,),
+        ).fetchone()["c"]
+    )
+    captain_n = int(
+        conn.execute(
+            "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status = 'captain'",
+            (team_id,),
+        ).fetchone()["c"]
+    )
+    bought_n = int(
+        conn.execute(
+            "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status = 'sold'",
+            (team_id,),
+        ).fetchone()["c"]
+    )
+    total = icon_n + captain_n + bought_n
+    return {
+        "squad_count": total,
+        "squad_max": squad_max,
+        "icon_count": icon_n,
+        "captain_count": captain_n,
+        "bought_count": bought_n,
+    }
 
 
 def max_bid_for_team(

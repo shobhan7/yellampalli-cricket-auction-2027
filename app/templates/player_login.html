@@ -4,13 +4,12 @@
 <div class="card narrow">
   <span class="eyebrow-pill">Player sign-in</span>
   <h1>Player login</h1>
-  <p class="muted small">Enter your registered mobile number. If the organiser gave you a password, enter it below; otherwise leave password blank.</p>
+  <p class="muted small">Enter your registered mobile. If the organiser gave you a separate password, enter it — otherwise leave password blank.</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <form method="post" class="form-stack">
-    <label>Mobile number<input name="mobile" inputmode="numeric" required autocomplete="tel" /></label>
-    <label>Password <span class="muted">(only if organiser set one)</span><input name="password" type="password" autocomplete="current-password" /></label>
+  <form method="post" class="form-stack" action="/player/login">
+    <label>Mobile <span class="muted">(players)</span> or username<input name="mobile" type="text" required autocomplete="username" autocapitalize="off" /></label>
+    <label>Password <span class="muted">(if organiser set one)</span><input name="password" type="password" autocomplete="current-password" /></label>
     <button class="btn primary" type="submit">Login</button>
   </form>
-  <p class="support-line small muted">Need help? Call organiser <a href="tel:9440036414">9440036414</a></p>
 </div>
 {% endblock %}

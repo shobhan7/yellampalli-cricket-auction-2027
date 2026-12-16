@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Admin · Event{% endblock %}
+{% block body_class %}admin-page{% endblock %}
+{% block content %}
+<header class="admin-hero-strip admin-hero-slim"><h1 class="admin-hero-title">Event &amp; public info</h1></header>
+{% include "_admin_nav.html" %}
+{% if flash_msg %}<p class="flash-banner">{{ flash_msg }}</p>{% endif %}
+{% set msg = request.query_params.get('msg') %}
+{% if msg %}<p class="flash-banner">{{ msg.replace('+', ' ') }}</p>{% endif %}
+
+{% if settings.auction_status != 'ended' %}
+<section class="card admin-complete-card">
+  <h2 class="admin-title">Freeze &amp; close season</h2>
+  <p class="small muted">Saves <strong>{{ settings.event_year }}</strong> to public <a href="/tracker/{{ settings.event_year }}">tracker history</a> (sold, bids, teams, purses). Icon ★ and captain C slots count in squads but were never in the auction pool.</p>
+  <form method="post" action="/admin/auction/mark-completed" onsubmit="return confirm('Freeze season and save to history?');">
+    <button type="submit" class="btn primary">Freeze &amp; close season</button>
+  </form>
+  <p class="small" style="margin-top:.75rem"><a class="btn secondary" href="/admin/export/handoff-zip">Download handoff ZIP for friend (git push)</a></p>
+</section>
+{% else %}
+<p class="flash-banner">Season <strong>frozen</strong> — saved in history. <a href="/admin/seasons">Winner &amp; runner-up</a> · <a href="/tracker/{{ settings.event_year }}">Tracker</a> · <a href="/admin/export/handoff-zip">Handoff ZIP</a></p>
+{% endif %}
+
+<section id="site-theme" class="card card-teal admin-page-single">
+  <h2 class="admin-title">Site theme <span class="muted">(all visitors)</span></h2>
+  <p class="small muted">Pick one of {{ site_theme_choices()|length }} colours — everyone sees the same theme on home, live, and tracker.</p>
+  <form method="post" action="/admin/settings/theme" class="form-stack">
+    <div class="theme-picker-grid">
+      {% for key, label in site_theme_choices() %}
+      <label class="theme-pick theme-swatch-{{ key }}">
+        <input type="radio" name="site_theme" value="{{ key }}" {% if (settings.site_theme or 'ocean') == key %}checked{% endif %} />
+        <span>{{ label }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <button type="submit" class="btn primary">Save theme</button>
+  </form>
+</section>
+
+<section class="card card-teal admin-page-single">
+  <h2 class="admin-title">Auction settings</h2>
+  <form method="post" action="/admin/settings" class="form-stack">
+    <input type="hidden" name="return_to" value="event" />
+    <label>Headline<input name="live_headline" value="{{ settings.live_headline or '' }}" maxlength="200" /></label>
+    <label>Subtitle<input name="live_subtitle" value="{{ settings.live_subtitle or '' }}" maxlength="300" /></label>
+    <label>Home welcome <span class="muted">(home page)</span>
+      <textarea name="home_welcome_message" rows="2">{{ settings.home_welcome_message or '' }}</textarea>
+    </label>
+    <label>Tracker <strong>Info</strong> tab <span class="muted">(rules, match time, teams overview — public)</span>
+      <textarea name="tracker_info_text" rows="8" placeholder="Venue, date, rules, squad sizes…">{{ settings.tracker_info_text or '' }}</textarea>
+    </label>
+    <div class="form-row">
+      <label>Year<input name="event_year" type="number" value="{{ settings.event_year or 2027 }}" min="2024" max="2100" /></label>
+      <label>Teams<input name="num_teams" type="number" value="{{ settings.num_teams or 4 }}" min="2" max="4" /></label>
+    </div>
+    <div class="form-row">
+      <label>Purse / team<input name="purse_per_team" type="number" value="{{ settings.purse_per_team }}" /></label>
+      <label>Base price<input name="default_base_price" type="number" value="{{ settings.default_base_price }}" /></label>
+    </div>
+    <div class="form-row">
+      <label>Min squad<input name="squad_min" type="number" value="{{ settings.squad_min or 10 }}" /></label>
+      <label>Max squad<input name="squad_max" type="number" value="{{ settings.squad_max or 16 }}" /></label>
+      <label>Target<input name="squad_target" type="number" value="{{ settings.squad_target or 11 }}" /></label>
+    </div>
+    <label>Site theme
+      <select name="site_theme">
+        {% for key, label in site_theme_choices() %}
+        <option value="{{ key }}" {% if (settings.site_theme or 'ocean') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Scheduled start<input type="datetime-local" name="auction_scheduled_at" value="{{ scheduled_input }}" /></label>
+    <label>Ended message (home)<textarea name="auction_ended_message" rows="3">{{ settings.auction_ended_message or '' }}</textarea></label>
+    <input type="hidden" name="min_bid_step" value="{{ settings.min_bid_step }}" />
+    <input type="hidden" name="active_batch_id" value="" />
+    <button class="btn primary" type="submit">Save event</button>
+  </form>
+  <form method="post" action="/admin/save-season-snapshot" class="form-row admin-snapshot-row">
+    <button class="btn small" type="submit">Save {{ settings.event_year }} tracker snapshot</button>
+  </form>
+  <div id="exports" class="admin-export-links">
+    <h3 class="admin-sub-title">Downloads</h3>
+    <p>
+      <a class="btn secondary" href="/admin/export">Players Excel</a>
+      <a class="btn secondary" href="/admin/export/players.png">Players PNG</a>
+      <a class="btn secondary" href="/admin/export/bids">Bids Excel</a>
+    </p>
+  </div>
+</section>
+
+{% if settings.auction_status != 'ended' %}
+<section class="card danger-reset-card admin-page-single">
+  <h2 class="admin-title">Reset mock auction</h2>
+  <form method="post" action="/admin/auction/reset-mock" class="danger-zone" onsubmit="return confirm('Reset mock?');">
+    <input name="confirm_text" required placeholder="RESET MOCK" />
+    <button type="submit" class="btn small">Reset</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

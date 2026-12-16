@@ -3,6 +3,8 @@
 {% block title %}{{ team.display_name }} · Captain{% endblock %}
 {% block body_class %}captain-room captain-one-page team-theme-{{ team.id }}{% endblock %}
 {% block content %}
+{% set err = request.query_params.get('err') %}
+{% if err %}<p class="flash-banner">{{ err.replace('+', ' ') }}</p>{% endif %}
 
 <header class="captain-banner compact">
   <div class="captain-banner-inner">
@@ -50,13 +52,9 @@
   </div>
 </div>
 
-<details class="card captain-settings">
-  <summary>Change team name</summary>
-  <form method="post" action="/captain/team" class="form-stack" style="margin-top:.5rem">
-    <label>Name<input name="display_name" value="{{ team.display_name }}" required /></label>
-    <button class="btn" type="submit">Save</button>
-  </form>
-</details>
+<p class="small muted center captain-readonly-note">Team name, captain, and icon are set by the <strong>organiser (Admin)</strong>. Captains can <strong>bid only</strong> — stats and squads below update live.</p>
 
-<script src="/static/captain.js?v=20271225"></script>
+<script src="/static/team-bid-colors.js?v=20271260"></script>
+<script src="/static/squad-breakdown.js?v=20271260"></script>
+<script src="/static/captain.js?v=20261216cap8"></script>
 {% endblock %}

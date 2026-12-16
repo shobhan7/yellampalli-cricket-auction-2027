@@ -10,3 +10,4 @@ credentials.local.md
 *.db
 last_error.log
 uploads/
+go-live-packages/

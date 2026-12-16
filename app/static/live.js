@@ -89,7 +89,7 @@ function renderSoldHistory(data) {
     "sold-history-panel",
     JSON.stringify(hist),
     `<h3 class="live-section-title small">Bids on last sold player</h3><ul class="bid-history-list">${hist
-      .map((b) => `<li><span class="bh-team">${b.team_name}</span> <span class="bh-amt">${fmt(b.amount)}</span></li>`)
+      .map((b) => teamBidRow(b.amount, b.team_id, b.team_name, esc, fmt))
       .join("")}</ul>`
   );
 }
@@ -260,10 +260,7 @@ function renderBidHistory(data) {
   const bid = st.current_bid || p.base_price;
   const rows = bids.length
     ? bids
-        .map(
-          (b) =>
-            `<li><span class="bh-team">${b.team_name}</span> <span class="bh-amt">${fmt(b.amount)}</span></li>`
-        )
+        .map((b) => teamBidRow(b.amount, b.team_id, b.team_name, esc, fmt))
         .join("")
     : '<li class="muted">No bids yet</li>';
   patchHtml(
@@ -282,18 +279,23 @@ function renderTeamBoard(data) {
       const capLine = cap
         ? `<p class="team-captain-line"><span class="cap-badge">C</span> ${esc(cap)}</p>`
         : "";
+      const squadLine =
+        typeof squadBreakdownHtml === "function"
+          ? squadBreakdownHtml(t, esc)
+          : `<strong>${t.squad_count}</strong>/${t.squad_max}`;
       const mem = (t.members || [])
         .map((m) => {
+          const ctag = m.is_captain ? " <span class='cap-badge'>C</span>" : "";
           const tag = m.is_icon ? " <span class='icon-tag icon-gold'>★</span>" : "";
           const price = m.is_icon ? "" : m.sold_price ? " " + fmt(m.sold_price) : "";
-          return `<li>${esc(m.name)}${tag}${price}</li>`;
+          return `<li>${esc(m.name)}${ctag}${tag}${price}</li>`;
         })
         .join("");
       const tc = t.team_id ? ` team-theme-${t.team_id}` : "";
       return `<div class="team-board-tile${tc}">
         <h4>${esc(t.display_name)}</h4>
         ${capLine}
-        <p><strong>${t.squad_count}</strong> / ${t.squad_max} in squad · Spent ${fmt(t.spent)}</p>
+        <p>${squadLine} · Spent ${fmt(t.spent)}</p>
         <p>Left ${fmt(t.purse_remaining)}</p>
         <ul class="team-board-roster team-board-roster-full">${mem || "<li class='muted'>No players yet</li>"}</ul>
       </div>`;

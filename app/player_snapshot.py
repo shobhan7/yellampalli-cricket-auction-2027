@@ -22,7 +22,7 @@ def build_player_snapshot(player_id: int) -> dict:
             row_to_dict(r)
             for r in conn.execute(
                 """
-                SELECT b.amount, b.created_at, t.display_name AS team_name
+                SELECT b.amount, b.created_at, t.display_name AS team_name, t.id AS team_id
                 FROM bids b
                 JOIN teams t ON t.id = b.team_id
                 WHERE b.player_id = ?

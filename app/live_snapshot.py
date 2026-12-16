@@ -11,6 +11,10 @@ from app.purse import effective_purse_for_bid
 BID_STEPS = [(1000, "+1K"), (2000, "+2K"), (5000, "+5K"), (10000, "+10K"), (20000, "+20K")]
 
 
+def _name_key(name: str) -> str:
+    return " ".join((name or "").strip().lower().split())
+
+
 def _bid_buttons(
     anchor: int, max_bid: int, *, base: int = 0, open_lot: bool = False
 ) -> List[dict]:
@@ -63,7 +67,7 @@ def _auction_block(conn, state: dict) -> tuple:
             row_to_dict(r)
             for r in conn.execute(
                 """
-                SELECT b.amount, b.created_at, t.display_name AS team_name
+                SELECT b.amount, b.created_at, t.display_name AS team_name, t.id AS team_id
                 FROM bids b JOIN teams t ON t.id = b.team_id
                 WHERE b.player_id = ? ORDER BY b.id DESC LIMIT 20
                 """,
@@ -82,7 +86,7 @@ def _player_counts(conn) -> dict:
     rows = conn.execute(
         """
         SELECT status, COUNT(*) AS c FROM players
-        WHERE is_icon_player = 0
+        WHERE is_icon_player = 0 AND status NOT IN ('icon', 'captain')
         GROUP BY status
         """
     ).fetchall()
@@ -146,33 +150,64 @@ def _team_board(conn, settings: dict) -> List[dict]:
             "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status = 'sold'",
             (tid,),
         ).fetchone()["c"]
-        squad = conn.execute(
-            "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status IN ('sold','icon')",
-            (tid,),
-        ).fetchone()["c"]
-        spent = int(t["purse_total"]) - int(t["purse_remaining"])
-        members = [
-            {
-                "name": r["name"],
-                "sold_price": int(r["sold_price"] or 0),
-                "is_icon": int(r["is_icon_player"] or 0),
-            }
-            for r in conn.execute(
-                """
-                SELECT name, sold_price, is_icon_player FROM players
-                WHERE team_id = ? AND status IN ('sold', 'icon')
-                ORDER BY is_icon_player DESC, sold_price DESC, name
-                """,
+        icon_n = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status = 'icon'",
                 (tid,),
-            ).fetchall()
-        ]
+            ).fetchone()["c"]
+        )
+        captain_n = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status = 'captain'",
+                (tid,),
+            ).fetchone()["c"]
+        )
+        sold_n = int(sold_n)
+        squad = icon_n + captain_n + sold_n
+        spent = int(t["purse_total"]) - int(t["purse_remaining"])
+        cap_key = _name_key(t["captain_name"] or "")
+        captain_named = bool((t["captain_name"] or "").strip())
+        members = []
+        try:
+            cap_pid = int(t["captain_player_id"] or 0)
+        except (KeyError, TypeError, ValueError):
+            cap_pid = 0
+        for r in conn.execute(
+            """
+            SELECT id, name, sold_price, is_icon_player, status FROM players
+            WHERE team_id = ? AND status IN ('sold', 'icon', 'captain')
+            ORDER BY is_icon_player DESC, status = 'captain' DESC, sold_price DESC, name
+            """,
+            (tid,),
+        ).fetchall():
+            nm = r["name"]
+            pid = int(r["id"])
+            is_cap_status = r["status"] == "captain"
+            members.append(
+                {
+                    "name": nm,
+                    "sold_price": int(r["sold_price"] or 0),
+                    "is_icon": int(r["is_icon_player"] or 0),
+                    "is_captain": is_cap_status
+                    or bool(
+                        (cap_pid and pid == cap_pid)
+                        or (cap_key and _name_key(nm) == cap_key)
+                    ),
+                }
+            )
+        captain_count = captain_n
         board.append(
             {
                 "team_id": tid,
                 "display_name": t["display_name"],
                 "captain_name": (t["captain_name"] or "").strip(),
+                "captain_named": captain_named,
+                "captain_count": captain_count,
+                "captain_on_roster": captain_count > 0,
                 "sold_count": sold_n,
                 "squad_count": squad,
+                "icon_count": int(icon_n),
+                "bought_count": int(sold_n),
                 "squad_max": squad_max,
                 "purse_remaining": int(t["purse_remaining"]),
                 "spent": spent,
@@ -200,13 +235,18 @@ def build_captain_snapshot(team_id: int) -> dict:
             for r in conn.execute(
                 """
                 SELECT id, name, status, is_icon_player, sold_price, base_price
-                FROM players WHERE team_id = ? AND status IN ('icon', 'sold')
-                ORDER BY is_icon_player DESC, sold_price DESC
+                FROM players WHERE team_id = ? AND status IN ('icon', 'sold', 'captain')
+                ORDER BY is_icon_player DESC, status = 'captain' DESC, sold_price DESC
                 """,
                 (team_id,),
             ).fetchall()
         ]
-        squad_count = len(players)
+        from app.db import team_squad_count
+
+        squad_count = team_squad_count(conn, team_id)
+        squad_icon_count = sum(1 for p in players if p.get("status") == "icon")
+        squad_bought_count = sum(1 for p in players if p.get("status") == "sold")
+        squad_captain_count = sum(1 for p in players if p.get("status") == "captain")
         spent = int(team_d["purse_total"]) - int(team_d["purse_remaining"])
         current_player, recent_bids, high_team_name = _auction_block(conn, state)
         eff_purse = effective_purse_for_bid(conn, team_id, state)
@@ -221,15 +261,14 @@ def build_captain_snapshot(team_id: int) -> dict:
             and not (state and state.get("high_team_id"))
         )
 
+        from app.db import team_squad_count
+
         teams_summary = [
             {
                 "id": t["id"],
                 "display_name": t["display_name"],
                 "purse_remaining": t["purse_remaining"],
-                "squad_count": conn.execute(
-                    "SELECT COUNT(*) AS c FROM players WHERE team_id = ? AND status IN ('icon','sold')",
-                    (t["id"],),
-                ).fetchone()["c"],
+                "squad_count": team_squad_count(conn, int(t["id"])),
             }
             for t in conn.execute(
                 "SELECT id, display_name, purse_remaining FROM teams WHERE is_active = 1 ORDER BY id"
@@ -241,6 +280,9 @@ def build_captain_snapshot(team_id: int) -> dict:
             "players": players,
             "squad_count": squad_count,
             "squad_max": int(settings.get("squad_max") or 16),
+            "squad_icon_count": squad_icon_count,
+            "squad_captain_count": squad_captain_count,
+            "squad_bought_count": squad_bought_count,
             "max_bid": max_bid,
             "spent": spent,
             "settings": {
@@ -324,8 +366,8 @@ def build_live_snapshot(include_admin: bool = False) -> dict:
             for r in conn.execute(
                 """
                 SELECT team_id, id, name, status, is_icon_player, sold_price, base_price
-                FROM players WHERE status IN ('icon', 'sold') AND team_id IS NOT NULL
-                ORDER BY team_id, is_icon_player DESC, sold_price DESC
+                FROM players WHERE status IN ('icon', 'sold', 'captain') AND team_id IS NOT NULL
+                ORDER BY team_id, is_icon_player DESC, status = 'captain' DESC, sold_price DESC
                 """
             ).fetchall()
         ]
@@ -386,7 +428,7 @@ def build_live_snapshot(include_admin: bool = False) -> dict:
                     row_to_dict(r)
                     for r in conn.execute(
                         """
-                        SELECT b.amount, t.display_name AS team_name
+                        SELECT b.amount, t.display_name AS team_name, t.id AS team_id
                         FROM bids b JOIN teams t ON t.id = b.team_id
                         WHERE b.player_id = ? ORDER BY b.id ASC
                         """,

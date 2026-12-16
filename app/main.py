@@ -15,7 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app import auction_logic
-from app.config import ADMIN_PIN, DATA_DIR, SECRET_KEY, UPLOAD_DIR
+from app.config import APP_BUILD_ID, DATA_DIR, LOCAL_DEV_PORT, LOW_MEMORY, SECRET_KEY, UPLOAD_DIR
 from app.excel_import import import_players, parse_rows_from_upload
 from app.audience import touch as audience_touch, watching_count
 from app.exports import bids_xlsx, players_png, players_xlsx, team_squad_csv, team_squad_xlsx
@@ -27,6 +27,7 @@ from app.db import (
     lot_seconds as lot_seconds_setting,
     normalize_phone,
     sync_num_teams,
+    team_squad_summary,
     verify_password,
 )
 from app.live_snapshot import build_captain_snapshot, build_live_compact, build_live_snapshot
@@ -99,10 +100,31 @@ def _log_exception(exc: BaseException) -> None:
     path.write_text(traceback.format_exc(), encoding="utf-8")
 
 
+@app.exception_handler(StarletteHTTPException)
+async def show_http_error(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404:
+        path = request.url.path
+        hints = ""
+        if path.startswith("/admin/seasons") or path.endswith("mark-completed"):
+            hints = (
+                "<p><strong>Old server?</strong> Stop every Python window, then run "
+                "<code>start-fresh.bat</code> and open <a href='http://127.0.0.1:"
+                f"{LOCAL_DEV_PORT}'>http://127.0.0.1:{LOCAL_DEV_PORT}</a>. Footer must show build "
+                f"<strong>{APP_BUILD_ID}</strong>.</p>"
+            )
+        return HTMLResponse(
+            f"<h1>Page not found</h1><p>Path: <code>{path}</code></p>{hints}"
+            f"<p><a href='/'>Home</a> · <a href='/admin'>Admin</a> · "
+            f"<a href='/admin/event#site-theme'>Themes</a></p>",
+            status_code=404,
+        )
+    return HTMLResponse(str(exc.detail), status_code=exc.status_code)
+
+
 @app.exception_handler(Exception)
 async def show_server_error(request: Request, exc: Exception):
     if isinstance(exc, StarletteHTTPException):
-        return HTMLResponse(str(exc.detail), status_code=exc.status_code)
+        return await show_http_error(request, exc)
     _log_exception(exc)
     if request.url.path.startswith("/api/"):
         return JSONResponse({"error": "server", "detail": str(exc)[:300]}, status_code=500)
@@ -117,13 +139,38 @@ async def show_server_error(request: Request, exc: Exception):
 def _branding() -> dict:
     with get_conn() as conn:
         s = dict(get_settings(conn))
+    from app.themes import normalize_theme
+
     return {
         "event_year": int(s.get("event_year") or 2027),
         "num_teams": int(s.get("num_teams") or 4),
+        "site_theme": normalize_theme(s.get("site_theme") or "ocean"),
     }
 
 
 templates.env.globals["branding"] = _branding
+templates.env.globals["build_id"] = lambda: APP_BUILD_ID
+templates.env.globals["local_dev_port"] = lambda: LOCAL_DEV_PORT
+
+
+def _site_theme_choices():
+    from app.themes import SITE_THEMES
+
+    return SITE_THEMES
+
+
+templates.env.globals["site_theme_choices"] = _site_theme_choices
+
+
+@app.get("/api/build")
+def api_build():
+    return {
+        "build": APP_BUILD_ID,
+        "admin_teams": True,
+        "team_bid_colors": True,
+        "mark_completed": True,
+        "site_themes": True,
+    }
 
 @app.on_event("startup")
 def startup() -> None:
@@ -162,6 +209,18 @@ def _live_redirect(msg: Optional[str] = None) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
 
 
+def _admin_dest(return_to: str) -> str:
+    key = return_to.strip().lower()
+    return {
+        "players": "/admin/players",
+        "teams": "/admin/teams",
+        "event": "/admin/event",
+        "history": "/admin/history",
+        "seasons": "/admin/seasons",
+        "messages": "/admin/messages",
+    }.get(key, "/admin")
+
+
 def _admin_back(
     msg: Optional[str] = None,
     anchor: str = "",
@@ -169,7 +228,7 @@ def _admin_back(
     return_to: str = "",
     import_msg: Optional[str] = None,
 ) -> RedirectResponse:
-    base = "/admin/players" if return_to.strip().lower() == "players" else "/admin"
+    base = _admin_dest(return_to)
     url = base
     q: list[str] = []
     if msg:
@@ -189,7 +248,11 @@ def _admin_players_context(conn, settings: Optional[dict] = None) -> dict:
     players = [
         dict(r)
         for r in conn.execute(
-            "SELECT * FROM players WHERE is_icon_player = 0 ORDER BY batch_order, name"
+            """
+            SELECT * FROM players
+            WHERE is_icon_player = 0 AND status NOT IN ('icon', 'captain')
+            ORDER BY batch_order, name
+            """
         ).fetchall()
     ]
     sold_players = [
@@ -243,7 +306,11 @@ def _admin_pool_data(conn, settings: dict) -> dict:
     pool = [
         dict(r)
         for r in conn.execute(
-            "SELECT * FROM players WHERE status = 'pool' AND is_icon_player = 0 ORDER BY batch_order, id"
+            """
+            SELECT * FROM players
+            WHERE status = 'pool' AND is_icon_player = 0
+            ORDER BY batch_order, id
+            """
         ).fetchall()
     ]
     pool_all = [
@@ -252,6 +319,7 @@ def _admin_pool_data(conn, settings: dict) -> dict:
             """
             SELECT id, name, phone, status FROM players
             WHERE status IN ('pool', 'unsold') AND is_icon_player = 0
+              AND status NOT IN ('icon', 'captain')
             ORDER BY CASE status WHEN 'pool' THEN 0 ELSE 1 END, batch_order, id
             """
         ).fetchall()
@@ -307,7 +375,7 @@ def _redirect_if_logged_in(request: Request) -> Optional[RedirectResponse]:
 
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request):
+def home(request: Request, msg: Optional[str] = None):
     with get_conn() as conn:
         settings = dict(get_settings(conn))
         roster = [
@@ -315,7 +383,7 @@ def home(request: Request):
             for r in conn.execute(
                 """
                 SELECT name, status FROM players
-                WHERE is_icon_player = 0
+                WHERE is_icon_player = 0 AND status NOT IN ('icon', 'captain')
                 ORDER BY name COLLATE NOCASE
                 """
             ).fetchall()
@@ -324,6 +392,7 @@ def home(request: Request):
         sold = sum(1 for p in roster if p["status"] == "sold")
         pool_n = sum(1 for p in roster if p["status"] == "pool")
         unsold = sum(1 for p in roster if p["status"] == "unsold")
+    flash = msg.replace("+", " ") if msg else None
     return templates.TemplateResponse(
         "home.html",
         {
@@ -336,8 +405,99 @@ def home(request: Request):
                 "pool": pool_n,
                 "unsold": unsold,
             },
+            "flash_msg": flash,
         },
     )
+
+
+def _organiser_reset_authed(request: Request) -> bool:
+    return bool(request.session.get("organiser_pin_reset_auth"))
+
+
+def _redirect_organiser_pin_reset(request: Request) -> RedirectResponse:
+    request.session.clear()
+    request.session["organiser_pin_reset_auth"] = True
+    return RedirectResponse("/organiser/reset-pin", status_code=303)
+
+
+@app.get("/organiser/reset-pin", response_class=HTMLResponse)
+def organiser_reset_pin_page(request: Request):
+    if not _organiser_reset_authed(request):
+        return RedirectResponse("/player/login", status_code=303)
+    return templates.TemplateResponse(
+        "organiser_reset_pin.html",
+        {"request": request, "pin_error": None, "flash_msg": None},
+    )
+
+
+@app.post("/organiser/reset-pin")
+def organiser_reset_pin_post(
+    request: Request,
+    new_pin: str = Form(...),
+    confirm_pin: str = Form(...),
+):
+    from app.admin_pin import set_admin_pin, validate_new_pin
+
+    if not _organiser_reset_authed(request):
+        return RedirectResponse("/player/login", status_code=303)
+    ok, err = validate_new_pin(new_pin, confirm_pin)
+    if not ok:
+        return templates.TemplateResponse(
+            "organiser_reset_pin.html",
+            {"request": request, "pin_error": err, "flash_msg": None},
+            status_code=400,
+        )
+    with get_conn() as conn:
+        set_admin_pin(conn, new_pin.strip())
+    request.session.clear()
+    return RedirectResponse(
+        "/admin/login?pin_msg="
+        + quote_plus("Auction PIN updated. Log in with your new PIN."),
+        status_code=303,
+    )
+
+
+@app.get("/organiser/logout")
+@app.post("/organiser/logout")
+def organiser_reset_logout(request: Request):
+    request.session.pop("organiser_pin_reset_auth", None)
+    return RedirectResponse("/player/login", status_code=303)
+
+
+@app.get("/tracker", response_class=HTMLResponse)
+def tracker_redirect(request: Request):
+    with get_conn() as conn:
+        year = int(get_settings(conn)["event_year"] or 2027)
+    return RedirectResponse(f"/tracker/{year}", status_code=302)
+
+
+@app.get("/tracker/{year}", response_class=HTMLResponse)
+def tracker_year_page(request: Request, year: int):
+    from app.archive import list_years, load_year
+
+    with get_conn() as conn:
+        years = list_years(conn)
+        snap = load_year(conn, year)
+    if not snap:
+        return HTMLResponse(
+            f"<h1>No data for {year}</h1><p><a href='/tracker'>Current season</a></p>",
+            status_code=404,
+        )
+    return templates.TemplateResponse(
+        "tracker.html",
+        {"request": request, "year": year, "years": years, "snap": snap},
+    )
+
+
+@app.get("/api/tracker/{year}")
+def api_tracker_year(year: int):
+    from app.archive import load_year
+
+    with get_conn() as conn:
+        snap = load_year(conn, year)
+    if not snap:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return JSONResponse(snap)
 
 
 @app.get("/live", response_class=HTMLResponse)
@@ -404,14 +564,60 @@ def api_react(emoji_key: str = Form(...)):
 # --- Player ---
 @app.get("/player/login", response_class=HTMLResponse)
 def player_login_get(request: Request):
+    if _organiser_reset_authed(request):
+        return RedirectResponse("/organiser/reset-pin", status_code=302)
     redir = _redirect_if_logged_in(request)
     if redir:
         return redir
-    return templates.TemplateResponse("player_login.html", {"request": request, "error": None})
+    return templates.TemplateResponse(
+        "player_login.html",
+        {"request": request, "error": None},
+    )
+
+
+@app.post("/player/reset-credentials")
+def player_reset_credentials_post(
+    request: Request,
+    registered_name: str = Form(...),
+    current_mobile: str = Form(...),
+    current_password: str = Form(...),
+    recovery_code: str = Form(...),
+    new_mobile: str = Form(...),
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+):
+    from app.player_credentials import reset_player_credentials
+
+    with get_conn() as conn:
+        ok, msg = reset_player_credentials(
+            conn,
+            registered_name=registered_name,
+            current_mobile=current_mobile,
+            current_password=current_password,
+            recovery_code=recovery_code,
+            new_mobile=new_mobile,
+            new_password=new_password,
+            confirm_password=confirm_password,
+        )
+    if not ok:
+        q = "reset_msg=" + quote_plus(msg[:160])
+    else:
+        q = "reset_msg=" + quote_plus("✓ " + msg[:150])
+    return RedirectResponse("/player/login?" + q, status_code=303)
 
 
 @app.post("/player/login")
 def player_login_post(request: Request, mobile: str = Form(...), password: str = Form("")):
+    from app.admin_pin import is_organiser_username, verify_organiser_master
+
+    if is_organiser_username(mobile):
+        if verify_organiser_master(mobile, password):
+            return _redirect_organiser_pin_reset(request)
+        return templates.TemplateResponse(
+            "player_login.html",
+            {"request": request, "error": "Invalid organiser login"},
+            status_code=401,
+        )
     phone = normalize_phone(mobile)
     with get_conn() as conn:
         p = conn.execute("SELECT * FROM players WHERE phone = ?", (phone,)).fetchone()
@@ -578,17 +784,16 @@ def captain_bid(request: Request, amount: int = Form(...)):
 
 
 @app.post("/captain/team")
-def captain_team_update(request: Request, display_name: str = Form(...)):
+def captain_team_update(request: Request, display_name: str = Form("")):
+    """Team profile is admin-only; keep route so old bookmarks do not error."""
+    del display_name
     tid = _captain_team(request)
     if not tid:
         return RedirectResponse("/captain/login", status_code=303)
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE teams SET display_name = ? WHERE id = ?",
-            (display_name.strip(), tid),
-        )
-    request.session["team_label"] = display_name.strip()
-    return RedirectResponse("/captain", status_code=303)
+    return RedirectResponse(
+        "/captain?err=Team+name+and+captain+are+set+by+admin+only",
+        status_code=303,
+    )
 
 
 @app.get("/captain/export")
@@ -621,13 +826,15 @@ def captain_export(request: Request):
 
 # --- Admin ---
 @app.get("/admin/login", response_class=HTMLResponse)
-def admin_login_get(request: Request):
+def admin_login_get(request: Request, pin_msg: Optional[str] = None):
     if request.session.get("role") == "admin":
         return RedirectResponse("/admin", status_code=302)
     if request.session.get("role") in ("captain", "player"):
         return _redirect_if_logged_in(request)
+    flash = pin_msg.replace("+", " ") if pin_msg else None
     return templates.TemplateResponse(
-        "admin_login.html", {"request": request, "pin_error": None}
+        "admin_login.html",
+        {"request": request, "pin_error": None, "pin_reset_flash": flash},
     )
 
 
@@ -644,9 +851,13 @@ def admin_login_pin_get():
 
 @app.post("/admin/login")
 def admin_login_post(request: Request, pin: str = Form(...)):
-    pin = pin.strip()
-    if pin == ADMIN_PIN:
-        return _admin_login_success(request)
+    from app.admin_pin import verify_admin_pin, verify_master_password_only
+
+    if verify_master_password_only(pin):
+        return _redirect_organiser_pin_reset(request)
+    with get_conn() as conn:
+        if verify_admin_pin(conn, pin):
+            return _admin_login_success(request)
     return templates.TemplateResponse(
         "admin_login.html",
         {"request": request, "pin_error": "Invalid admin PIN"},
@@ -659,6 +870,56 @@ def admin_login_pin_post(request: Request, pin: str = Form(...)):
     return admin_login_post(request, pin=pin)
 
 
+def _player_counts(conn) -> dict:
+    players = conn.execute(
+        """
+        SELECT status FROM players
+        WHERE is_icon_player = 0 AND status NOT IN ('icon', 'captain')
+        """
+    ).fetchall()
+    return {
+        "pool": sum(1 for p in players if p["status"] == "pool"),
+        "unsold": sum(1 for p in players if p["status"] == "unsold"),
+        "sold": sum(1 for p in players if p["status"] == "sold"),
+    }
+
+
+def _team_page_context(conn) -> dict:
+    settings = get_settings(conn)
+    squad_max = int(settings["squad_max"] or 16)
+    teams = [dict(r) for r in conn.execute("SELECT * FROM teams ORDER BY id").fetchall()]
+    team_squads = {}
+    for t in teams:
+        if t.get("is_active"):
+            t.update(team_squad_summary(conn, int(t["id"])))
+            team_squads[t["id"]] = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT id, name, status, sold_price, is_icon_player, team_id
+                    FROM players WHERE team_id = ?
+                    ORDER BY is_icon_player DESC, sold_price DESC, name
+                    """,
+                    (t["id"],),
+                ).fetchall()
+            ]
+    all_players = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT id, name, status, team_id, is_icon_player
+            FROM players ORDER BY name COLLATE NOCASE
+            """
+        ).fetchall()
+    ]
+    return {
+        "teams": teams,
+        "team_squads": team_squads,
+        "all_players": all_players,
+        "squad_max": squad_max,
+    }
+
+
 @app.get("/admin", response_class=HTMLResponse)
 def admin_dashboard(request: Request, import_msg: Optional[str] = None, msg: Optional[str] = None):
     if not _admin_ok(request):
@@ -666,69 +927,86 @@ def admin_dashboard(request: Request, import_msg: Optional[str] = None, msg: Opt
     try:
         snap = build_live_snapshot(include_admin=True)
     except Exception:
-        snap = {
-            "current_player": None,
-            "state": {"current_bid": 0, "paused": 0},
-            "recent_bids": [],
-        }
+        snap = {"current_player": None, "state": {"current_bid": 0, "paused": 0}}
     with get_conn() as conn:
         settings = dict(get_settings(conn))
-        teams = [
-            dict(r)
-            for r in conn.execute("SELECT * FROM teams ORDER BY id").fetchall()
-        ]
-        players = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM players WHERE is_icon_player = 0 ORDER BY batch_order, name"
-            ).fetchall()
-        ]
-        state = dict(conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone())
-        posts = [dict(r) for r in conn.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall()]
-        pool_ctx = _admin_pool_data(conn, settings)
-        pool = pool_ctx["pool"]
-        pool_all = pool_ctx["pool_all"]
-        unsold_list = pool_ctx["unsold_list"]
-        next_in_pool = pool_ctx["next_in_pool"]
-        icons = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT p.*, t.display_name AS team_name FROM players p "
-                "LEFT JOIN teams t ON t.id = p.team_id WHERE p.is_icon_player = 1"
-            ).fetchall()
-        ]
-        sold_list = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT p.name, p.sold_price, t.display_name AS team_name
-                FROM players p LEFT JOIN teams t ON t.id = p.team_id
-                WHERE p.status = 'sold' ORDER BY p.id DESC LIMIT 50
-                """
-            ).fetchall()
-        ]
         lot_sec = lot_seconds_setting(conn)
-        team_squads = {}
-        for t in teams:
-            if t.get("is_active"):
-                team_squads[t["id"]] = [
-                    dict(r)
-                    for r in conn.execute(
-                        """
-                        SELECT id, name, status, sold_price, is_icon_player
-                        FROM players WHERE team_id = ?
-                        ORDER BY is_icon_player DESC, sold_price DESC, name
-                        """,
-                        (t["id"],),
-                    ).fetchall()
-                ]
-        pick_pool = [
+        state = dict(conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone())
+        pool_ctx = _admin_pool_data(conn, settings)
+        player_counts = _player_counts(conn)
+    return templates.TemplateResponse(
+        "admin.html",
+        {
+            "request": request,
+            "settings": settings,
+            "lot_seconds": lot_sec,
+            "state": state,
+            "pool": pool_ctx["pool"],
+            "snap": snap,
+            "import_msg": import_msg,
+            "flash_msg": msg.replace("+", " ") if msg else None,
+            "player_counts": player_counts,
+            "admin_section": "home",
+            "unsold_list": pool_ctx["unsold_list"],
+            "next_in_pool": pool_ctx["next_in_pool"],
+        },
+    )
+
+
+@app.get("/admin/teams", response_class=HTMLResponse)
+def admin_teams_page(request: Request, msg: Optional[str] = None):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    with get_conn() as conn:
+        settings = dict(get_settings(conn))
+        ctx = _team_page_context(conn)
+    return templates.TemplateResponse(
+        "admin_teams.html",
+        {
+            "request": request,
+            "settings": settings,
+            "flash_msg": msg.replace("+", " ") if msg else None,
+            "admin_section": "teams",
+            **ctx,
+        },
+    )
+
+
+@app.get("/admin/event", response_class=HTMLResponse)
+def admin_event_page(request: Request, msg: Optional[str] = None):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    with get_conn() as conn:
+        settings = dict(get_settings(conn))
+    return templates.TemplateResponse(
+        "admin_event.html",
+        {
+            "request": request,
+            "settings": settings,
+            "scheduled_input": _scheduled_for_input(settings.get("auction_scheduled_at")),
+            "flash_msg": msg.replace("+", " ") if msg else None,
+            "admin_section": "event",
+        },
+    )
+
+
+@app.get("/admin/history", response_class=HTMLResponse)
+def admin_history_page(
+    request: Request,
+    player_id: Optional[int] = None,
+    msg: Optional[str] = None,
+):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    with get_conn() as conn:
+        settings = dict(get_settings(conn))
+        players_with_bids = [
             dict(r)
             for r in conn.execute(
                 """
-                SELECT id, name, status FROM players
-                WHERE is_icon_player = 0 AND status IN ('pool', 'unsold')
-                ORDER BY name
+                SELECT DISTINCT p.id, p.name FROM bids b
+                JOIN players p ON p.id = b.player_id
+                ORDER BY p.name COLLATE NOCASE
                 """
             ).fetchall()
         ]
@@ -736,55 +1014,119 @@ def admin_dashboard(request: Request, import_msg: Optional[str] = None, msg: Opt
             dict(r)
             for r in conn.execute(
                 """
-                SELECT p.name AS player_name, t.display_name AS team_name,
-                    b.amount, b.created_at
+                SELECT p.id AS player_id, p.name AS player_name, t.display_name AS team_name,
+                    t.id AS team_id, b.amount, b.created_at
                 FROM bids b
                 JOIN players p ON p.id = b.player_id
                 JOIN teams t ON t.id = b.team_id
                 ORDER BY b.id DESC
-                LIMIT 400
+                LIMIT 200
                 """
             ).fetchall()
         ]
-        player_counts = {
-            "pool": sum(1 for p in players if p["status"] == "pool"),
-            "unsold": sum(1 for p in players if p["status"] == "unsold"),
-            "sold": sum(1 for p in players if p["status"] == "sold"),
-        }
-    try:
-        return templates.TemplateResponse(
-            "admin.html",
-            {
-                "request": request,
-                "settings": settings,
-                "lot_seconds": lot_sec,
-                "unsold_list": unsold_list,
-                "scheduled_input": _scheduled_for_input(settings.get("auction_scheduled_at")),
-                "teams": teams,
-                "team_squads": team_squads,
-                "pick_pool": pick_pool,
-                "players": players,
-                "batches": [],
-                "state": state,
-                "pool": pool,
-                "posts": posts,
-                "icons": icons,
-                "snap": snap,
-                "import_msg": import_msg,
-                "flash_msg": msg.replace("+", " ") if msg else None,
-                "bid_log": bid_log,
-                "next_in_pool": next_in_pool,
-                "sold_list": sold_list,
-                "pool_all": pool_all,
-                "player_counts": player_counts,
-            },
-        )
-    except Exception as exc:
-        return templates.TemplateResponse(
-            "admin_error.html",
-            {"request": request, "message": str(exc)[:200]},
-            status_code=500,
-        )
+        selected_player = None
+        player_bids = []
+        if player_id:
+            row = conn.execute(
+                "SELECT id, name FROM players WHERE id = ?", (player_id,)
+            ).fetchone()
+            if row:
+                selected_player = dict(row)
+                player_bids = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT t.display_name AS team_name, t.id AS team_id,
+                            b.amount, b.created_at
+                        FROM bids b
+                        JOIN teams t ON t.id = b.team_id
+                        WHERE b.player_id = ?
+                        ORDER BY b.id
+                        """,
+                        (player_id,),
+                    ).fetchall()
+                ]
+    return templates.TemplateResponse(
+        "admin_history.html",
+        {
+            "request": request,
+            "settings": settings,
+            "players_with_bids": players_with_bids,
+            "bid_log": bid_log,
+            "selected_player_id": player_id,
+            "selected_player": selected_player,
+            "player_bids": player_bids,
+            "flash_msg": msg.replace("+", " ") if msg else None,
+            "admin_section": "history",
+        },
+    )
+
+
+@app.get("/admin/seasons", response_class=HTMLResponse)
+def admin_seasons_page(request: Request, msg: Optional[str] = None):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.seasons import list_season_results
+
+    with get_conn() as conn:
+        settings = dict(get_settings(conn))
+        seasons = list_season_results(conn)
+    return templates.TemplateResponse(
+        "admin_seasons.html",
+        {
+            "request": request,
+            "settings": settings,
+            "seasons": seasons,
+            "flash_msg": msg.replace("+", " ") if msg else None,
+            "admin_section": "seasons",
+        },
+    )
+
+
+@app.post("/admin/seasons/save")
+def admin_seasons_save(
+    request: Request,
+    year: int = Form(...),
+    winner_name: str = Form(""),
+    runner_up_name: str = Form(""),
+    season_notes: str = Form(""),
+):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.seasons import save_season_result
+
+    with get_conn() as conn:
+        save_season_result(conn, year, winner_name, runner_up_name, season_notes)
+    return RedirectResponse("/admin/seasons?msg=Season+saved", status_code=303)
+
+
+@app.post("/admin/seasons/delete")
+def admin_seasons_delete(request: Request, year: int = Form(...)):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.seasons import delete_season_result
+
+    with get_conn() as conn:
+        delete_season_result(conn, year)
+    return RedirectResponse("/admin/seasons?msg=Season+row+removed", status_code=303)
+
+
+@app.get("/admin/messages", response_class=HTMLResponse)
+def admin_messages_page(request: Request):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    with get_conn() as conn:
+        settings = dict(get_settings(conn))
+        posts = [dict(r) for r in conn.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall()]
+    return templates.TemplateResponse(
+        "admin_messages.html",
+        {
+            "request": request,
+            "settings": settings,
+            "posts": posts,
+            "admin_section": "messages",
+        },
+    )
 
 
 @app.get("/admin/players", response_class=HTMLResponse)
@@ -803,6 +1145,7 @@ def admin_players_page(
             "request": request,
             "import_msg": import_msg,
             "flash_msg": msg.replace("+", " ") if msg else None,
+            "admin_section": "players",
             **ctx,
         },
     )
@@ -834,6 +1177,21 @@ def admin_lot_seconds_post(request: Request, lot_seconds: int = Form(...)):
     return _after_auction_action(request, f"Timer set to {secs} seconds per lot")
 
 
+@app.post("/admin/settings/theme")
+def admin_settings_theme(request: Request, site_theme: str = Form("ocean")):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.themes import normalize_theme
+
+    theme = normalize_theme(site_theme)
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE event_settings SET site_theme = ?, updated_at = datetime('now') WHERE id = 1",
+            (theme,),
+        )
+    return RedirectResponse("/admin/event?msg=Theme+saved+for+everyone", status_code=303)
+
+
 @app.post("/admin/settings")
 def admin_settings(
     request: Request,
@@ -851,15 +1209,26 @@ def admin_settings(
     live_subtitle: str = Form(""),
     home_welcome_message: str = Form(""),
     auction_ended_message: str = Form(""),
+    tracker_info_text: str = Form(""),
+    site_theme: str = Form("ocean"),
     return_to: str = Form(""),
 ):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
+    from app.themes import normalize_theme
+
+    theme = normalize_theme(site_theme)
     batch_val = None
     sched = auction_scheduled_at.strip() or None
     if sched and len(sched) == 16:
         sched = sched + ":00"
+    new_year = max(2024, min(2100, int(event_year)))
     with get_conn() as conn:
+        from app.archive import archive_season
+
+        old_year = int(get_settings(conn)["event_year"] or 2027)
+        if new_year != old_year:
+            archive_season(conn)
         conn.execute(
             """
             UPDATE event_settings SET purse_per_team = ?, default_base_price = ?,
@@ -867,6 +1236,7 @@ def admin_settings(
                 auction_scheduled_at = ?, active_batch_id = ?,
                 event_year = ?, live_headline = ?, live_subtitle = ?,
                 home_welcome_message = ?, auction_ended_message = ?,
+                tracker_info_text = ?, site_theme = ?,
                 updated_at = datetime('now') WHERE id = 1
             """,
             (
@@ -878,11 +1248,13 @@ def admin_settings(
                 squad_target,
                 sched,
                 batch_val,
-                max(2024, min(2100, int(event_year))),
+                new_year,
                 live_headline.strip()[:200],
                 live_subtitle.strip()[:300],
                 home_welcome_message.strip()[:4000],
                 auction_ended_message.strip()[:4000],
+                tracker_info_text.strip()[:8000],
+                theme,
             ),
         )
         sync_num_teams(conn, num_teams)
@@ -892,7 +1264,12 @@ def admin_settings(
                 (purse_per_team, t["id"]),
             )
         sync_all_active_purses(conn)
-    dest = LIVE_HALL if return_to.strip() == "live" else "/admin"
+    if return_to.strip() == "live":
+        dest = LIVE_HALL
+    elif return_to.strip():
+        dest = _admin_dest(return_to)
+    else:
+        dest = "/admin/event"
     return RedirectResponse(dest, status_code=303)
 
 
@@ -1090,33 +1467,55 @@ def admin_team_captain_name(request: Request, tid: int, captain_name: str = Form
     return _admin_back(anchor=f"team-{tid}")
 
 
+@app.post("/admin/team/{tid}/save")
+def admin_team_save(
+    request: Request,
+    tid: int,
+    display_name: str = Form(...),
+    captain_player_id: str = Form(""),
+    icon_player_id: str = Form(""),
+    captain_pin: str = Form(""),
+    return_to: str = Form("teams"),
+):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.team_admin import save_team_bundle
+
+    icon_id: Optional[int] = None
+    if icon_player_id.strip().isdigit():
+        icon_id = int(icon_player_id)
+    try:
+        with get_conn() as conn:
+            kwargs: dict = {
+                "display_name": display_name,
+                "captain_pin": captain_pin,
+            }
+            if captain_player_id.strip() == "":
+                kwargs["clear_captain"] = True
+            elif captain_player_id.strip().isdigit():
+                kwargs["captain_player_id"] = int(captain_player_id)
+            if icon_id:
+                kwargs["icon_player_id"] = icon_id
+            save_team_bundle(conn, tid, **kwargs)
+    except ValueError as e:
+        return _admin_back(str(e)[:80], anchor=f"team-{tid}", return_to=return_to)
+    return _admin_back("Team saved", anchor=f"team-{tid}", return_to=return_to)
+
+
 @app.post("/admin/team/{tid}/icon")
 def admin_team_icon(request: Request, tid: int, player_id: str = Form("")):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
     if not str(player_id).strip().isdigit():
-        return RedirectResponse("/admin?msg=Pick+a+player+for+icon", status_code=303)
-    pid = int(player_id)
-    with get_conn() as conn:
-        p = conn.execute("SELECT * FROM players WHERE id = ?", (pid,)).fetchone()
-        if not p or p["is_icon_player"]:
-            return RedirectResponse("/admin?msg=Bad+player+for+icon", status_code=303)
-        if p["status"] not in ("pool", "unsold"):
-            return RedirectResponse("/admin?msg=Player+must+be+pool+or+unsold", status_code=303)
-        conn.execute(
-            "UPDATE players SET is_icon_player = 0, status = 'pool', team_id = NULL "
-            "WHERE is_icon_player = 1 AND team_id = ?",
-            (tid,),
-        )
-        conn.execute(
-            """
-            UPDATE players SET is_icon_player = 1, status = 'icon', team_id = ?,
-                sold_price = NULL, batch_id = NULL
-            WHERE id = ?
-            """,
-            (tid, pid),
-        )
-    return _admin_back("Icon player set", anchor=f"team-{tid}")
+        return RedirectResponse("/admin/teams?msg=Pick+a+player+for+icon", status_code=303)
+    from app.team_admin import apply_icon_player
+
+    try:
+        with get_conn() as conn:
+            apply_icon_player(conn, tid, int(player_id))
+    except ValueError:
+        return RedirectResponse("/admin/teams?msg=Bad+icon+player", status_code=303)
+    return _admin_back("Icon player saved", anchor=f"team-{tid}", return_to="teams")
 
 
 @app.post("/admin/player/{pid}/assign-team")
@@ -1251,6 +1650,17 @@ def admin_player_return_to_auction(
     return _admin_back(f"Player back on {label}", anchor=anchor, return_to=return_to)
 
 
+@app.post("/admin/save-season-snapshot")
+def admin_save_season_snapshot(request: Request):
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.archive import archive_season
+
+    with get_conn() as conn:
+        y = archive_season(conn)
+    return RedirectResponse(f"/tracker/{y}?msg=snapshot+saved", status_code=303)
+
+
 @app.post("/admin/post-ended-message")
 def admin_post_ended_message(
     request: Request,
@@ -1307,8 +1717,30 @@ def admin_auction_start(request: Request):
 def admin_auction_end(request: Request):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login", status_code=303)
-    auction_logic.end_auction()
-    return _after_auction_action(request, "Auction ended")
+    auction_logic.end_auction(archive=False)
+    return _after_auction_action(
+        request,
+        "Bidding stopped (current player settled). Freeze season in Admin when fully done.",
+    )
+
+
+@app.post("/admin/auction/mark-completed")
+def admin_auction_mark_completed(request: Request):
+    """Save season snapshot, end auction, then admin sets winner/runner-up."""
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    try:
+        year = auction_logic.freeze_and_close_season()
+    except Exception as exc:
+        _log_exception(exc)
+        return RedirectResponse(
+            "/admin?msg=Could+not+freeze+season+-+see+data%2Flast_error.log",
+            status_code=303,
+        )
+    return RedirectResponse(
+        f"/admin/seasons?msg=Season+{year}+frozen+and+saved+to+history.+Set+winner+and+runner-up.",
+        status_code=303,
+    )
 
 
 @app.post("/admin/auction/reset-mock")
@@ -1383,6 +1815,11 @@ def admin_export_players_xlsx(request: Request):
 def admin_export_players_png(request: Request):
     if not _admin_ok(request):
         return RedirectResponse("/admin/login")
+    if LOW_MEMORY:
+        return RedirectResponse(
+            "/admin/event?msg=PNG+export+disabled+on+512MB+host+—+use+Excel",
+            status_code=303,
+        )
     try:
         with get_conn() as conn:
             data = players_png(conn)
@@ -1405,6 +1842,24 @@ def admin_export_bids_xlsx(request: Request):
         iter([data]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="ypl_bids.xlsx"'},
+    )
+
+
+@app.get("/admin/export/handoff-zip")
+def admin_export_handoff_zip(request: Request):
+    """Code + season JSON for a friend to push to GitHub (no .venv / no .db)."""
+    if not _admin_ok(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    from app.handoff_zip import build_handoff_zip
+
+    with get_conn() as conn:
+        year = int(get_settings(conn)["event_year"] or 2027)
+    data = build_handoff_zip(year)
+    fname = f"ypl_handoff_{year}.zip"
+    return StreamingResponse(
+        iter([data]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
 

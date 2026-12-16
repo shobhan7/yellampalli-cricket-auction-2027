@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Admin · Teams{% endblock %}
+{% block body_class %}admin-page admin-teams-page{% endblock %}
+{% block content %}
+{% set ended = settings.auction_status == 'ended' %}
+<header class="admin-hero-strip admin-hero-slim"><h1 class="admin-hero-title">Teams</h1></header>
+{% include "_admin_nav.html" %}
+{% if flash_msg %}<p class="flash-banner">{{ flash_msg }}</p>{% endif %}
+<p class="small muted">Icon ★ and captain <span class="cap-badge">C</span> are <strong>2 squad slots</strong> — they do <strong>not</strong> go to live auction. Pick two different players, then <strong>Save team</strong>.</p>
+
+{% for t in teams %}
+{% if t.is_active %}
+<div id="team-{{ t.id }}" class="card team-admin-block team-theme-{{ t.id }} team-save-card">
+  <h2 class="admin-sub-title">{{ t.admin_label }} <span class="squad-pill">{{ t.squad_count or 0 }}/{{ t.squad_max or squad_max }}</span></h2>
+  <form method="post" action="/admin/team/{{ t.id }}/save" class="form-stack team-unified-form">
+    <input type="hidden" name="return_to" value="teams" />
+    <label>Team name<input name="display_name" value="{{ t.display_name }}" required class="input-bright" /></label>
+    <label>Captain (player)
+      <select name="captain_player_id" class="input-bright player-pick-select">
+        <option value="">— no captain —</option>
+        {% for p in all_players %}
+        {% if not p.is_icon_player %}
+        <option value="{{ p.id }}" {% if t.captain_player_id == p.id or (not t.captain_player_id and t.captain_name and (p.name|lower) == (t.captain_name|lower)) %}selected{% endif %}>
+          {{ p.name }} ({{ p.status }})
+        </option>
+        {% endif %}
+        {% endfor %}
+      </select>
+    </label>
+    <label>Icon player
+      <select name="icon_player_id" class="input-bright player-pick-select">
+        <option value="">— keep current icon —</option>
+        {% for p in all_players %}
+        {% if p.status in ('pool', 'unsold') or (p.status == 'sold' and p.team_id == t.id) or (p.is_icon_player and p.team_id == t.id) %}
+        <option value="{{ p.id }}" {% if p.is_icon_player and p.team_id == t.id %}selected{% endif %}>
+          {{ p.name }} ({{ 'icon' if p.is_icon_player else p.status }})
+        </option>
+        {% endif %}
+        {% endfor %}
+      </select>
+    </label>
+    <label>Captain login PIN<input name="captain_pin" value="{{ t.captain_pin }}" size="8" class="input-bright" autocomplete="off" /></label>
+    <button type="submit" class="btn primary">Save team</button>
+  </form>
+  <ul class="team-squad-mini team-squad-readonly">
+    {% for p in team_squads.get(t.id, []) %}
+    <li class="squad-line-bright">
+      {% if t.captain_name and (p.name|lower) == (t.captain_name|lower) %}<span class="cap-badge">C</span>{% endif %}
+      {% if p.is_icon_player %}<span class="icon-gold-star">★</span>{% endif %}
+      <span class="bright-name">{{ p.name }}</span>
+          {% if p.status == 'sold' and not p.is_icon_player %}
+          <span class="price-bright">₹{{ "{:,}".format(p.sold_price or 0) }}</span>
+          {% elif p.status == 'captain' %}<span class="muted small">captain · not in auction</span>
+          {% elif p.is_icon_player %}<span class="muted small">icon · not in auction</span>{% endif %}
+    </li>
+    {% else %}
+    <li class="muted">No players yet</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endfor %}
+<script>
+(function () {
+  document.querySelectorAll(".team-unified-form").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      try { sessionStorage.setItem("adminScrollY", String(window.scrollY)); } catch (e) {}
+    });
+  });
+  window.addEventListener("load", function () {
+    var hash = window.location.hash;
+    if (hash) document.querySelector(hash)?.scrollIntoView({ block: "start" });
+    try {
+      var y = sessionStorage.getItem("adminScrollY");
+      if (y != null) { window.scrollTo(0, parseInt(y, 10) || 0); sessionStorage.removeItem("adminScrollY"); }
+    } catch (e) {}
+  });
+})();
+</script>
+{% endblock %}

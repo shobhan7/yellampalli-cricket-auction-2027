@@ -22,9 +22,11 @@ function renderSquadList(data) {
   ul.innerHTML = items.length
     ? items
         .map((p) => {
-          const icon = p.is_icon_player ? " ★ icon" : "";
-          const pr = p.is_icon_player ? "" : p.sold_price ? ` ${fmt(p.sold_price)}` : "";
-          return `<li>${p.name}${icon}${pr}</li>`;
+          const isIcon = p.status === "icon" || p.is_icon_player;
+          const isCap = p.status === "captain";
+          const tags = isCap ? " <span class='cap-badge'>C</span>" : isIcon ? " ★" : "";
+          const pr = isIcon || isCap ? "" : p.sold_price ? ` ${fmt(p.sold_price)}` : "";
+          return `<li>${p.name}${tags}${pr}</li>`;
         })
         .join("")
     : '<li class="muted">No buys yet</li>';
@@ -73,18 +75,23 @@ function renderTeamBoard(data) {
         .map((t) => {
           const cap = (t.captain_name || "").trim();
           const capLine = cap ? `<p class="team-captain-line"><span class="cap-badge">C</span> ${cap}</p>` : "";
+          const squadLine =
+            typeof squadBreakdownHtml === "function"
+              ? squadBreakdownHtml(t, (s) => s)
+              : `<strong>${t.squad_count}</strong>/${t.squad_max}`;
           const mem = (t.members || [])
             .map((m) => {
+              const ctag = m.is_captain ? " <span class='cap-badge'>C</span>" : "";
               const tag = m.is_icon ? " <span class='icon-tag icon-gold'>★</span>" : "";
               const price = m.is_icon ? "" : m.sold_price ? ` ${fmt(m.sold_price)}` : "";
-              return `<li>${m.name}${tag}${price}</li>`;
+              return `<li>${m.name}${ctag}${tag}${price}</li>`;
             })
             .join("");
           const tc = t.team_id ? ` team-theme-${t.team_id}` : "";
           return `<div class="team-board-tile${tc}">
         <h4>${t.display_name}</h4>
         ${capLine}
-        <p><strong>${t.squad_count}</strong> / ${t.squad_max} · Spent ${fmt(t.spent)}</p>
+        <p>${squadLine} · Spent ${fmt(t.spent)}</p>
         <p>Left ${fmt(t.purse_remaining)}</p>
         <ul class="team-board-roster team-board-roster-full">${mem || "<li class='muted'>No players yet</li>"}</ul>
       </div>`;
@@ -148,7 +155,7 @@ function renderBidPanel(data) {
     .join("");
 
   const bids = (data.recent_bids || [])
-    .map((b) => `<li>${b.team_name} — ${fmt(b.amount)}</li>`)
+    .map((b) => teamBidRow(b.amount, b.team_id, b.team_name, null, fmt))
     .join("");
 
   panel.innerHTML = `
@@ -170,7 +177,10 @@ function updateStats(data) {
   };
   set("cap-purse", fmt(t.purse_remaining));
   set("cap-maxbid", fmt(data.max_bid));
-  set("cap-squad", `${data.squad_count} / ${data.squad_max}`);
+  const ic = data.squad_icon_count ?? 0;
+  const cc = data.squad_captain_count ?? 0;
+  const bo = data.squad_bought_count ?? 0;
+  set("cap-squad", `${data.squad_count}/${data.squad_max} · ★${ic} · C${cc} · ${bo} bought`);
   set("cap-spent", fmt(data.spent));
   if (data.counts) set("cap-total-players", String(data.counts.total));
 }

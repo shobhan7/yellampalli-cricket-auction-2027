@@ -12,10 +12,15 @@
   {% endif %}
 </section>
 
+{% if settings.auction_status == 'live' %}
+<p class="home-live-ribbon" role="status"><span class="pill-live">LIVE</span> Auction in progress — board below updates automatically.</p>
+{% endif %}
+
 <div id="home-only-banner" class="home-only-banner" aria-live="polite">
   {% if settings.auction_status == 'ended' %}
   <div class="home-completed-banner">
-    <span class="completed-pill">Auction completed</span>
+    <span class="completed-pill">Season frozen</span>
+    <p class="small muted">Full results are in the <a href="/tracker">public tracker</a> for this year.</p>
     {% if settings.auction_ended_message %}<p class="completed-msg">{{ settings.auction_ended_message }}</p>{% endif %}
   </div>
   {% elif settings.home_welcome_message %}
@@ -27,7 +32,7 @@
 
 <section class="card card-roster anim-fade-in">
   <h2 class="section-label">Registered players ({{ roster|length }})</h2>
-  <p class="small muted">Names only — no mobile numbers. Status dot: pool / sold / unsold.</p>
+  <p class="small muted">Names only — no mobile numbers. Status dot: pool / sold / unsold. Team icon ★ and captain C are not listed here (reserved slots, not auctioned).</p>
   <div class="roster-grid">
     {% for p in roster %}
     <div class="roster-cell status-{{ p.status }}">
@@ -38,6 +43,8 @@
   </div>
 </section>
 
-<script src="/static/live.js?v=20271230"></script>
-<script src="/static/home-extra.js?v=20271230"></script>
+<script src="/static/team-bid-colors.js?v=20271260"></script>
+<script src="/static/squad-breakdown.js?v=20271260"></script>
+<script src="/static/live.js?v=20271260"></script>
+<script src="/static/home-extra.js?v=20271260"></script>
 {% endblock %}

@@ -77,8 +77,8 @@ def put_player_live(player_id: int) -> Tuple[bool, str]:
         player = conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
         if not player:
             return False, "Player not found"
-        if player["is_icon_player"] or player["status"] == "icon":
-            return False, "Icon players are not auctioned"
+        if player["is_icon_player"] or player["status"] in ("icon", "captain"):
+            return False, "Icon and captain players are not auctioned"
         if player["status"] not in ("pool", "unsold"):
             return False, "Player not in pool"
         conn.execute(
@@ -257,9 +257,32 @@ def reset_mock_auction() -> None:
             )
 
 
-def end_auction() -> None:
+def _close_active_lot_for_shutdown(conn) -> None:
+    """Finish or drop the current block safely before ending bidding."""
+    state = conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    if not state or not state["current_player_id"]:
+        return
+    if int(state["paused"] or 0):
+        conn.execute("UPDATE auction_state SET paused = 0 WHERE id = 1")
+    _sell_current(conn)
+
+
+def end_auction(*, archive: bool = True) -> int:
+    """Stop bidding, clear the block, optionally snapshot season for history."""
+    from app.archive import archive_season
+
+    year = 0
     with get_conn() as conn:
+        conn.execute(
+            "UPDATE auction_state SET paused = 1 WHERE id = 1",
+        )
         finalize_lot_if_expired(conn)
+        _close_active_lot_for_shutdown(conn)
+        if archive:
+            year = archive_season(conn)
+        else:
+            settings = get_settings(conn)
+            year = int(settings["event_year"] or 2027)
         conn.execute(
             """
             UPDATE auction_state SET current_player_id = NULL, current_bid = 0,
@@ -272,3 +295,9 @@ def end_auction() -> None:
             "UPDATE event_settings SET auction_status = 'ended', updated_at = ? WHERE id = 1",
             (_utcnow().isoformat(),),
         )
+    return year
+
+
+def freeze_and_close_season() -> int:
+    """Archive full season (tracker history) and end bidding."""
+    return end_auction(archive=True)

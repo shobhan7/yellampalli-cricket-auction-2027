@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Admin · Messages{% endblock %}
+{% block body_class %}admin-page{% endblock %}
+{% block content %}
+<header class="admin-hero-strip admin-hero-slim"><h1 class="admin-hero-title">Messages</h1></header>
+{% include "_admin_nav.html" %}
+<section class="card card-purple admin-page-single">
+  <h2 class="admin-title">Announcements (home &amp; live)</h2>
+  <form method="post" action="/admin/announcement" class="form-stack">
+    <label>Title<input name="title" required /></label>
+    <label>Message<textarea name="body" rows="3" required></textarea></label>
+    <button class="btn primary" type="submit">Post</button>
+  </form>
+  {% for post in posts %}
+  <p class="announce-snippet"><strong>{{ post.title }}</strong> — {{ post.body }}</p>
+  {% endfor %}
+  <form method="post" action="/admin/settings/reactions" class="reactions-admin-toggle">
+    {% if settings.reactions_enabled is not defined or settings.reactions_enabled %}
+    <input type="hidden" name="enabled" value="0" />
+    <button type="submit" class="btn small">Crowd reactions off</button>
+    {% else %}
+    <input type="hidden" name="enabled" value="1" />
+    <button type="submit" class="btn small primary">Crowd reactions on</button>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

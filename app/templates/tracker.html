@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Auction tracker {{ year }} · YPL{% endblock %}
+{% block body_class %}tracker-page cbz-tracker{% endblock %}
+{% block content %}
+<div class="cbz-tracker-top">
+  <p class="cbz-eyebrow">AUCTION TRACKER</p>
+  <h1 class="cbz-title">YPL Auction {{ year }}</h1>
+  <div class="cbz-toolbar">
+    <input type="search" id="tracker-search" class="cbz-search" placeholder="Search players…" aria-label="Search players" />
+    <label class="tracker-year-pick">Season
+      <select id="tracker-year-select" aria-label="Season year">
+        {% for y in years %}
+        <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <a href="/live" class="btn-secondary">Live hall</a>
+  </div>
+</div>
+
+<nav class="cbz-tabs" aria-label="Tracker sections">
+  <button type="button" class="cbz-tab active" data-tab="live">Live</button>
+  <button type="button" class="cbz-tab" data-tab="sold">Sold</button>
+  <button type="button" class="cbz-tab" data-tab="unsold">Unsold</button>
+  <button type="button" class="cbz-tab" data-tab="teams">Teams</button>
+  <button type="button" class="cbz-tab" data-tab="champions">Champions</button>
+  <button type="button" class="cbz-tab" data-tab="info">Info</button>
+</nav>
+
+<div class="cbz-layout">
+  <div class="cbz-main">
+    <section id="tab-live" class="cbz-panel active">
+      <div id="tracker-live-status" class="cbz-live-card"></div>
+      <h2 class="cbz-section-h">Recent sales</h2>
+      <div id="tracker-live-feed" class="cbz-player-cards"></div>
+    </section>
+    <section id="tab-sold" class="cbz-panel" hidden>
+      <div class="table-wrap">
+        <table class="cbz-table" id="tracker-sold-table">
+          <thead>
+            <tr><th>Player</th><th>Role</th><th>Base</th><th>Sold</th><th>Team</th><th>History</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="tab-unsold" class="cbz-panel" hidden>
+      <ul id="tracker-unsold-list" class="tracker-plain-list"></ul>
+    </section>
+    <section id="tab-teams" class="cbz-panel" hidden>
+      <div class="table-wrap">
+        <table class="cbz-table cbz-teams-table" id="tracker-teams-table">
+          <thead>
+            <tr><th></th><th>Team</th><th>Spent</th><th>Remaining</th><th>Players</th></tr>
+          </thead>
+          <tbody id="tracker-teams-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="tab-champions" class="cbz-panel" hidden>
+      <div id="tracker-champions" class="champions-list"></div>
+    </section>
+    <section id="tab-info" class="cbz-panel" hidden>
+      <div id="tracker-info-card" class="tracker-info-card"></div>
+    </section>
+  </div>
+
+  <aside class="cbz-aside">
+    <h2 class="cbz-aside-h">Recently completed</h2>
+    <div id="tracker-recent" class="cbz-recent-list"></div>
+    <p class="cbz-aside-link"><button type="button" class="linkish cbz-goto-sold" data-goto="sold">See all sold →</button></p>
+    <h2 class="cbz-aside-h">Unsold</h2>
+    <ul id="tracker-aside-unsold" class="cbz-aside-unsold"></ul>
+  </aside>
+</div>
+
+<div id="tracker-bid-drawer" class="tracker-bid-drawer hidden" aria-live="polite">
+  <div class="tracker-bid-drawer-inner">
+    <button type="button" class="tracker-modal-close" id="tracker-bid-close" aria-label="Close">×</button>
+    <h2 id="bid-drawer-title">Bid history</h2>
+    <ol id="tracker-bid-list" class="cbz-bid-timeline"></ol>
+  </div>
+</div>
+
+<script>
+  window.__TRACKER_YEAR__ = {{ year }};
+  window.__TRACKER_INIT__ = {{ snap | tojson }};
+</script>
+<script src="/static/team-bid-colors.js?v=20271260"></script>
+<script src="/static/squad-breakdown.js?v=20271260"></script>
+<script src="/static/tracker.js?v=20261216bright"></script>
+{% endblock %}

@@ -17,4 +17,5 @@
 
 **Do not commit:** `.venv/`, `data/`, `*.db`, passwords in `credentials.local.md`
 
-**Render env:** `ADMIN_PIN`, `AUCTION_SECRET_KEY`, `AUCTION_DATA_DIR=/app/data`, disk mounted at `/app/data`.
+**Render (512 MB):** read `docs/RENDER-512.md`. Use `requirements-render.txt` in build.  
+**Env:** `AUCTION_DATA_DIR=/app/data`, `AUCTION_SECRET_KEY`, `ADMIN_PIN`, `LOW_MEMORY=true`, persistent disk at `/app/data`.

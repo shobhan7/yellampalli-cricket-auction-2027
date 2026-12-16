@@ -1,0 +1,16 @@
+{% set st = settings.auction_status %}
+{% set cp = snap.current_player if snap else none %}
+<section class="card admin-live-preview {% if st == 'live' %}admin-live-preview-on{% endif %}">
+  <div class="admin-live-preview-head">
+    <h2 class="admin-title">{% if st == 'live' %}Auction live now{% elif st == 'ended' %}Auction ended{% else %}Auction status{% endif %}</h2>
+    <a class="btn primary" href="/live" target="_blank">Open live hall</a>
+  </div>
+  {% if st == 'live' and cp %}
+  <p class="admin-live-now"><span class="pill-live">LIVE</span> <strong class="bright-name">{{ cp.name }}</strong>
+    {% if snap.state %}· bid {{ snap.state.current_bid|inr }}{% endif %}</p>
+  {% elif st == 'live' %}
+  <p class="muted">Live — waiting for next player on block.</p>
+  {% else %}
+  <p class="muted">Status: <strong>{{ st }}</strong>. Guests see the live board on <a href="/">home</a> when you start bidding.</p>
+  {% endif %}
+</section>

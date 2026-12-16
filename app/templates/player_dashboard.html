@@ -11,7 +11,6 @@
   {% if player.status == 'sold' %}
   <p>Sold for: ₹{{ "{:,}".format(player.sold_price or 0) }}</p>
   {% endif %}
-  <p class="support-line muted small">Organiser support: <a href="tel:9440036414">9440036414</a></p>
 </div>
 
 <div class="card card-accent" id="player-live-lot" data-player-name="{{ player.name }}">
@@ -33,5 +32,7 @@
   <div id="player-teams-grid" class="team-board-grid"></div>
 </section>
 
-<script src="/static/player.js?v=20271224"></script>
+<script src="/static/team-bid-colors.js?v=20271260"></script>
+<script src="/static/squad-breakdown.js?v=20271260"></script>
+<script src="/static/player.js?v=20271260"></script>
 {% endblock %}

@@ -15,7 +15,10 @@ if errorlevel 1 (
   if errorlevel 1 exit /b 1
 )
 
+set "PORT=17877"
 echo.
-echo Open: http://localhost:8080
+echo Open: http://127.0.0.1:%PORT%  (footer: Build 20261216-season-freeze-v7)
+echo If you see an old UI, run start-fresh.bat instead.
 echo Stop server: Ctrl+C
-"%PY%" -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8080
+set "AUCTION_PORT=%PORT%"
+"%PY%" -m uvicorn app.main:app --reload --host 127.0.0.1 --port %PORT%

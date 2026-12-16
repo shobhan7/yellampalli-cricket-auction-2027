@@ -1,0 +1,12 @@
+<nav class="admin-subnav" aria-label="Admin sections">
+  <a href="/admin" class="{% if admin_section == 'home' %}active{% endif %}">Overview</a>
+  <a href="/live" target="_blank">Live screen</a>
+  <a href="/admin/teams" class="{% if admin_section == 'teams' %}active{% endif %}">Teams</a>
+  <a href="/admin/players" class="{% if admin_section == 'players' %}active{% endif %}">Players</a>
+  <a href="/admin/history" class="{% if admin_section == 'history' %}active{% endif %}">History</a>
+  <a href="/admin/seasons" class="{% if admin_section == 'seasons' %}active{% endif %}">Seasons</a>
+  <a href="/admin/event" class="{% if admin_section == 'event' %}active{% endif %}">Event & info</a>
+  <a href="/admin/messages" class="{% if admin_section == 'messages' %}active{% endif %}">Messages</a>
+  <a href="/tracker" target="_blank">Public tracker</a>
+  <a href="/logout">Logout</a>
+</nav>

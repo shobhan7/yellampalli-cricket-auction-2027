@@ -2,16 +2,9 @@
 {% block title %}Player desk — admin{% endblock %}
 {% block body_class %}admin-page admin-players-page{% endblock %}
 {% block content %}
-<header class="admin-hero-strip admin-players-hero">
-  <div>
-    <h1 class="admin-hero-title">Player desk</h1>
-    <p class="muted small">Pool, unsold, sold — and <strong>auction again</strong> when you need to undo a sale.</p>
-  </div>
-  <div class="admin-hero-actions">
-    <a class="btn primary" href="/admin">← Back to live desk</a>
-    <a class="btn secondary" href="/live" target="_blank">Live screen</a>
-  </div>
-</header>
+<header class="admin-hero-strip admin-hero-slim"><h1 class="admin-hero-title">Player desk</h1></header>
+{% include "_admin_nav.html" %}
+<p class="muted small">Pool, unsold, sold — <strong>auction again</strong> to undo a sale.</p>
 {% if import_msg %}<p class="flash-banner">{{ import_msg }}</p>{% endif %}
 {% if flash_msg %}<p class="flash-banner">{{ flash_msg }}</p>{% endif %}
 

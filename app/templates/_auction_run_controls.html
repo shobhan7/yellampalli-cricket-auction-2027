@@ -45,10 +45,11 @@
   <form method="post" action="/admin/auction/sell-and-next">
     <button type="submit" class="ctrl-btn ctrl-sell live-ctrl-main">✓ SOLD → NEXT</button>
   </form>
-  <form method="post" action="/admin/auction/end" onsubmit="return confirm('End auction? Bidding will close.');">
-    <button type="submit" class="ctrl-btn ctrl-end live-ctrl-main">END</button>
+  <form method="post" action="/admin/auction/end" onsubmit="return confirm('Stop bidding? Current player will be sold or unsold first. Freeze the season later in Admin when all are done.');">
+    <button type="submit" class="ctrl-btn ctrl-end live-ctrl-main">STOP BIDDING</button>
   </form>
 </div>
+<p class="muted small center">Squads show <strong>icon + captain + bought</strong> (e.g. 2/16 when only ★ and C are set). Freeze season in <a href="/admin/event">Admin → Event</a> when finished.</p>
 
 {% if return_to is defined and return_to == 'live' %}
 <details class="admin-more-controls">

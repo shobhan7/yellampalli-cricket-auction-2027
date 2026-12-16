@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Admin · History{% endblock %}
+{% block body_class %}admin-page admin-history-page{% endblock %}
+{% block content %}
+<header class="admin-hero-strip admin-hero-slim"><h1 class="admin-hero-title">Bidding history · {{ settings.event_year or 2027 }}</h1></header>
+{% include "_admin_nav.html" %}
+{% if flash_msg %}<p class="flash-banner">{{ flash_msg }}</p>{% endif %}
+
+<section class="card admin-page-single">
+  <p class="admin-history-actions">
+    <a class="btn secondary" href="/tracker/{{ settings.event_year or 2027 }}" target="_blank">Open public tracker</a>
+    <a class="btn secondary" href="/admin/export/bids">Download bids Excel</a>
+  </p>
+  <form method="get" action="/admin/history" class="form-row history-pick-form">
+    <label>Player
+      <select name="player_id" class="input-bright player-pick-select" onchange="this.form.submit()">
+        <option value="">— all recent bids —</option>
+        {% for p in players_with_bids %}
+        <option value="{{ p.id }}" {% if selected_player_id == p.id %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+
+  {% if selected_player %}
+  <h2 class="admin-sub-title">Bids for <span class="bright-name">{{ selected_player.name }}</span></h2>
+  <ol class="cbz-bid-timeline admin-bid-timeline">
+    {% for b in player_bids %}
+    <li>
+      <span class="cbz-bid-step">{{ loop.index }}</span>
+      <span class="team-bid-chip team-theme-{{ b.team_id or 0 }}">{{ b.team_name }}</span>
+      <span class="bh-amt price-bright">₹{{ "{:,}".format(b.amount) }}</span>
+      <span class="muted small">{{ b.created_at[:19] if b.created_at else '' }}</span>
+    </li>
+    {% else %}
+    <li class="muted">No bids for this player.</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  <h2 class="admin-sub-title">Recent bids (all players)</h2>
+  <div class="admin-bid-table-wrap">
+    <table class="admin-bid-table">
+      <thead><tr><th>Player</th><th>Team</th><th>Amount</th><th>When</th></tr></thead>
+      <tbody>
+        {% for b in bid_log %}
+        <tr>
+          <td><a href="/admin/history?player_id={{ b.player_id }}" class="bright-link">{{ b.player_name }}</a></td>
+          <td><span class="team-bid-chip team-theme-{{ b.team_id or 0 }}">{{ b.team_name }}</span></td>
+          <td class="price-bright">₹{{ "{:,}".format(b.amount) }}</td>
+          <td class="muted small">{{ b.created_at[:19] if b.created_at else '' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">No bids yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

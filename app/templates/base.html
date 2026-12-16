@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}Yellampalli Cricket Auction {{ branding().event_year }}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/style.css?v=20271232" />
+  <link rel="stylesheet" href="/static/style.css?v=20261216theme15" />
 </head>
-<body class="{% block body_class %}{% endblock %} role-{{ request.session.get('role') or 'guest' }}">
+<body class="theme-{{ branding().site_theme }} {% block body_class %}{% endblock %} role-{{ request.session.get('role') or 'guest' }}">
   {% set role = request.session.get('role') %}
   {% set path = request.url.path %}
   <header class="site-header">
@@ -28,29 +28,31 @@
       </a>
       <nav class="main-nav" aria-label="Main">
         {% if role == 'admin' %}
-          <a href="/live">Run auction</a>
-          <a href="/admin">Admin console</a>
-          <a href="/admin/players">Player desk</a>
+          <a href="/live" class="nav-chip nav-chip-live{% if path == '/live' %} nav-active{% endif %}">Run auction</a>
+          <a href="/admin" class="nav-chip nav-chip-admin{% if path.startswith('/admin') %} nav-active{% endif %}">Admin console</a>
+          <a href="/admin/players" class="nav-chip{% if path == '/admin/players' %} nav-active{% endif %}">Player desk</a>
           <a href="/logout" class="nav-logout-btn">Logout</a>
         {% elif role == 'captain' %}
           <span class="nav-you">{{ request.session.get('team_label', 'Team') }}</span>
-          <a href="/captain">Bid</a>
-          <a href="/live">Live</a>
-          <a href="/captain/export">Export</a>
+          <a href="/captain" class="nav-chip nav-chip-captain{% if path == '/captain' %} nav-active{% endif %}">Bid</a>
+          <a href="/live" class="nav-chip nav-chip-live{% if path == '/live' %} nav-active{% endif %}">Live</a>
+          <a href="/captain/export" class="nav-chip">Export</a>
           <a href="/logout" class="nav-logout-btn">Logout</a>
         {% elif role == 'player' %}
-          <a href="/player">Profile</a>
-          <a href="/live">Live</a>
+          <a href="/player" class="nav-chip{% if path == '/player' %} nav-active{% endif %}">Profile</a>
+          <a href="/tracker" class="nav-chip{% if path.startswith('/tracker') %} nav-active{% endif %}">Tracker</a>
+          <a href="/live" class="nav-chip nav-chip-live{% if path == '/live' %} nav-active{% endif %}">Live</a>
           <a href="/logout" class="nav-logout-btn">Logout</a>
-        {% elif path.startswith('/admin/login') or path.startswith('/captain/login') or path.startswith('/player/login') %}
-          <a href="/">Home</a>
-          <a href="/live">Live</a>
-          <a href="/player/login" class="nav-highlight">Player login</a>
+        {% elif path.startswith('/admin/login') or path.startswith('/captain/login') or path.startswith('/player/login') or path.startswith('/organiser/') %}
+          <a href="/" class="nav-chip{% if path == '/' %} nav-active{% endif %}">Home</a>
+          <a href="/live" class="nav-chip nav-chip-live{% if path == '/live' %} nav-active{% endif %}">Live</a>
+          <a href="/player/login" class="nav-chip nav-highlight{% if path.startswith('/player/login') or path.startswith('/organiser/') %} nav-active{% endif %}">Player login</a>
         {% else %}
-          <a href="/player/login" class="nav-highlight">Player login</a>
-          <a href="/live">Live hall</a>
-          <a href="/captain/login">Captain</a>
-          <a href="/admin/login">Admin</a>
+          <a href="/tracker" class="nav-chip{% if path.startswith('/tracker') %} nav-active{% endif %}">Tracker</a>
+          <a href="/live" class="nav-chip nav-chip-live{% if path == '/live' %} nav-active{% endif %}">Live hall</a>
+          <a href="/player/login" class="nav-chip nav-highlight{% if path.startswith('/player/login') %} nav-active{% endif %}">Player login</a>
+          <a href="/captain/login" class="nav-chip nav-chip-captain{% if path.startswith('/captain') %} nav-active{% endif %}">Captain</a>
+          <a href="/admin/login" class="nav-chip nav-chip-admin{% if path.startswith('/admin') %} nav-active{% endif %}">Admin</a>
         {% endif %}
       </nav>
     </div>
@@ -79,6 +81,8 @@
   </main>
   <footer class="site-footer wrap">
     Yellampalli village cricket · Organiser support: <a href="tel:9440036414">9440036414</a>
+    <span class="build-stamp">Build <strong>{{ build_id() }}</strong></span>
+    <span class="build-stamp muted small"> · local port <strong>{{ local_dev_port() }}</strong></span>
   </footer>
 </body>
 </html>

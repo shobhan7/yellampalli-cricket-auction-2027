@@ -15,16 +15,21 @@ function renderTeams(data) {
   grid.innerHTML = teams
     .map((t) => {
       const highlight = t.team_id === myTid ? " my-team-card" : "";
+      const squadLine =
+        typeof squadBreakdownHtml === "function"
+          ? squadBreakdownHtml(t, (s) => s)
+          : `${t.squad_count}/${t.squad_max}`;
       const mem = (t.members || [])
         .map((m) => {
+          const ctag = m.is_captain ? " <span class='cap-badge'>C</span>" : "";
           const star = m.is_icon ? " ★" : "";
           const pr = m.is_icon ? "" : m.sold_price ? " " + fmt(m.sold_price) : "";
-          return `<li>${m.name}${star}${pr}</li>`;
+          return `<li>${m.name}${ctag}${star}${pr}</li>`;
         })
         .join("");
       return `<div class="team-board-tile team-theme-${t.team_id}${highlight}">
         <h4>${t.display_name}</h4>
-        <p>${t.squad_count} / ${t.squad_max} · Spent ${fmt(t.spent)} · Left ${fmt(t.purse_remaining)}</p>
+        <p>${squadLine} · Spent ${fmt(t.spent)} · Left ${fmt(t.purse_remaining)}</p>
         <ul class="team-board-roster">${mem || '<li class="muted">—</li>'}</ul>
       </div>`;
     })
@@ -43,7 +48,7 @@ function renderBidHistory(data) {
     return;
   }
   ul.innerHTML = hist
-    .map((b) => `<li><span class="bh-team">${b.team_name}</span> <span class="bh-amt">${fmt(b.amount)}</span></li>`)
+    .map((b) => teamBidRow(b.amount, b.team_id, b.team_name, null, fmt))
     .join("");
 }
 
